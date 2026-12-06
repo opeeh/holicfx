@@ -39,7 +39,9 @@ cmake --build <R>\build --config RelWithDebInfo
 ```
 
 Wynik: `<R>\build\dist\obs-plugins\64bit\holicfx.dll` oraz `<R>\build\dist\data\obs-plugins\holicfx\`.
-Do OBS 33 skopiuj oba katalogi z `dist` do katalogu instalacji OBS (`obs-plugins\64bit\` i `data\obs-plugins\holicfx\`).
+Instalacja w OBS 33 (nowy układ wtyczek, bez ostrzeżenia o „starym miejscu”): utwórz `C:\ProgramData\obs-studio\plugins\holicfx\`,
+skopiuj `holicfx.dll` do `...\holicfx\bin\64bit\`, a zawartość `dist\data\obs-plugins\holicfx\` do `...\holicfx\data\`.
+Zamknij OBS przed kopiowaniem. Wersja portable OBS tego katalogu nie czyta; tam użyj `obs-plugins\64bit\` i `data\obs-plugins\holicfx\`.
 Wtyczka jest budowana i sprawdzona na OBS 33.0.3; inne wersje OBS nie były testowane.
 
 ## 5. Test bez okna
