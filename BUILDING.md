@@ -26,7 +26,7 @@ git -C <R>\third-party\obs-studio apply <R>\patches\obs-studio-33-libobs-bez-ui.
 cmake -S <R>\third-party\obs-studio -B <R>\third-party\obs-studio\build_x64 -G "Visual Studio 17 2022" -A x64 `
   -DENABLE_FRONTEND=OFF -DENABLE_BROWSER=OFF -DENABLE_SCRIPTING=OFF -DENABLE_AJA=OFF -DENABLE_NVENC=OFF `
   -DENABLE_VLC=OFF -DENABLE_VST=OFF -DENABLE_WEBRTC=OFF
-cmake --build <R>\third-party\obs-studio\build_x64 --config RelWithDebInfo --target obs libobs-d3d11
+cmake --build <R>\third-party\obs-studio\build_x64 --config RelWithDebInfo --target libobs libobs-d3d11
 ```
 
 Oczekiwany wynik: `<R>\third-party\obs-studio\build_x64\libobs\RelWithDebInfo\obs.dll` i `obs.lib`.
