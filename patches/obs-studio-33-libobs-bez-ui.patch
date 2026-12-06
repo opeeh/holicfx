@@ -1,0 +1,38 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7ae561131..17772053a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -28,9 +28,11 @@ add_subdirectory(libobs-opengl)
+ if(OS_MACOS)
+   add_subdirectory(libobs-metal)
+ endif()
+-add_subdirectory(plugins)
++# HolicFX: bez pluginow OBS
++# add_subdirectory(plugins)
++set_obs_core_modules()
+ 
+-add_subdirectory(test/test-input)
++# add_subdirectory(test/test-input)
+ 
+ add_subdirectory(frontend)
+ 
+diff --git a/cmake/windows/buildspec.cmake b/cmake/windows/buildspec.cmake
+index f2a58493c..baf977a47 100644
+--- a/cmake/windows/buildspec.cmake
++++ b/cmake/windows/buildspec.cmake
+@@ -95,13 +95,13 @@ function(_check_dependencies_windows)
+     set(dependencies_list prebuilt)
+   else()
+     string(TOLOWER "${CMAKE_VS_PLATFORM_NAME}" arch)
+-    set(dependencies_list prebuilt qt6 cef)
++    set(dependencies_list prebuilt)
+   endif()
+   set(platform windows-${arch})
+ 
+   _check_dependencies(${dependencies_list})
+ 
+-  if(NOT CMAKE_VS_PLATFORM_NAME STREQUAL Win32)
++  if(ENABLE_FRONTEND AND NOT CMAKE_VS_PLATFORM_NAME STREQUAL Win32)
+     _handle_qt_cross_compile(${CMAKE_HOST_SYSTEM_PROCESSOR} DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.deps/${qt6_destination}")
+   endif()
+ endfunction()

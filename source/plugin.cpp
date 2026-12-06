@@ -8,10 +8,10 @@
 #include "obs/gs/gs-vertexbuffer.hpp"
 
 #include "configuration.hpp"
-#include "ui/ui.hpp"
-#include "updater.hpp"
 
 #include "warning-disable.hpp"
+#include <windows.h>
+#include <shellapi.h>
 #include <fstream>
 #include <list>
 #include <map>
@@ -158,6 +158,8 @@ std::filesystem::path streamfx::config_file_path(std::string_view file)
 
 bool streamfx::open_url(std::string_view url)
 {
-	QUrl qurl = QString::fromUtf8(url.data());
-	return QDesktopServices::openUrl(qurl);
+	// HolicFX: bez Qt - otwieranie linku przez system.
+	std::string u{url};
+	auto r = reinterpret_cast<intptr_t>(ShellExecuteA(nullptr, "open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+	return r > 32;
 }

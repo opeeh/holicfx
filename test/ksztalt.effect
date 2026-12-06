@@ -1,0 +1,49 @@
+// HolicFX - ksztalt testowy do pomiarow E1.
+// Kolo (srodek 960x540, promien 300 px) i prostokat (200..700 x 700..950 px)
+// z kolorowa szachownica 32 px na przezroczystym tle 1920x1080.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 ViewSize<
+	bool automatic = true;
+>;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSDraw(VertData v_in) : TARGET
+{
+	float2 px = v_in.uv * float2(1920.0, 1080.0);
+
+	bool in_circle = distance(px, float2(960.0, 540.0)) <= 300.0;
+	bool in_rect   = (px.x >= 200.0) && (px.x <= 700.0) && (px.y >= 700.0) && (px.y <= 950.0);
+	if (!(in_circle || in_rect))
+		return float4(0.0, 0.0, 0.0, 0.0);
+
+	float2 cell = floor(px / 32.0);
+	float  chk  = fmod(cell.x + cell.y, 2.0);
+	float3 a    = float3(0.95, 0.35, 0.20);
+	float3 b    = float3(0.15, 0.55, 0.95);
+	return float4(lerp(a, b, chk) * (0.6 + 0.4 * v_in.uv.y), 1.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDraw(v_in);
+	}
+}

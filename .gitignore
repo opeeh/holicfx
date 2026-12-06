@@ -13,3 +13,6 @@
 # Visual Studio
 /.vs
 /#Build
+
+# HolicFX: konfiguracja tworzona przez test ladowania
+/holicfx

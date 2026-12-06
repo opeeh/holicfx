@@ -1,0 +1,42 @@
+// HolicFX - "grzalka" do pomiarow: stala praca GPU poza mierzonym fragmentem,
+// zeby karta nie schodzila w stany oszczedzania (P5/P8) przy lekkich filtrach.
+// Ile razy rysowac na klatke, dobiera pomiar-e1.cpp (cel: ok. 8 ms GPU na klatke).
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 ViewSize<
+	bool automatic = true;
+>;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSDraw(VertData v_in) : TARGET
+{
+	float v = v_in.uv.x;
+	[loop]
+	for (int i = 0; i < 128; i++)
+		v = sin(v * 1.0001 + v_in.uv.y) * 0.5 + 0.5;
+	return float4(v, v, v, 1.0);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDraw(v_in);
+	}
+}

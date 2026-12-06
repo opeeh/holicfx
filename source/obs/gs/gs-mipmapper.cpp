@@ -13,7 +13,6 @@
 // Direct3D 11
 #ifdef _WIN32
 #include <Windows.h>
-#include <atlutil.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #endif
