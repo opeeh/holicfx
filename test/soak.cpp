@@ -1,0 +1,421 @@
+// HolicFX: test dlugotrwalej stabilnosci (soak) bez okna OBS (K5).
+//
+// Startuje libobs (D3D11, 1920x1080, 60 FPS) i przez <minuty> minut:
+//  - renderuje na GPU zestaw zrodel ze WSZYSTKIMI filtrami naraz: blur, sdf-effects, color-grade, transform,
+//    shader (filtr), dynamic-mask, mirror (zrodlo) oraz zrodlo Shader o zmiennym rozmiarze;
+//  - w petli tworzy i niszczy instancje wszystkich typow (cykle create/add/render/remove/release);
+//  - co 5 s zapisuje: liczbe klatek, pamiec procesu (private bytes), VRAM procesu (DXGI), cykle, bledy;
+//  - watchdog: jesli licznik klatek watku grafiki nie rosnie przez 5 s -> "zawieszenie".
+// Kryteria PASS: brak awarii i zawieszen, 0 bledow w logu libobs, >= <min_cykli> cykli,
+// wzrost pamieci procesu i VRAM < 5% miedzy koncem rozgrzewki a koncem testu.
+//
+// Uzycie: holicfx-soak <holicfx.dll> <dane holicfx> <libobs/data/> <ksztalt.effect> <posterize.effect> <wynik.csv> [minuty=10] [min_cykli=1000] [rozgrzewka_s=90]
+#include <obs.h>
+#include <obs-module.h>
+#include <graphics/graphics.h>
+#include <util/base.h>
+#include <util/platform.h>
+
+#include <windows.h>
+#include <psapi.h>
+#include <d3d11.h>
+#include <dxgi1_4.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
+
+static const uint32_t W = 1920, H = 1080;
+static std::atomic<int> g_errors{0};
+static std::atomic<uint64_t> g_gfx_frames{0};
+static FILE *g_csv = nullptr;
+
+static void log_handler(int lvl, const char *fmt, va_list args, void *)
+{
+	if (lvl > LOG_WARNING)
+		return;
+	char buf[4096];
+	vsnprintf(buf, sizeof(buf), fmt, args);
+	if (lvl <= LOG_ERROR)
+		g_errors++;
+	printf("[%s] %s\n", lvl <= LOG_ERROR ? "BLAD" : "UWAGA", buf);
+	fflush(stdout);
+}
+
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
+{
+	printf("\n[AWARIA] kod 0x%08lX adres %p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress);
+	CONTEXT ctx = *ep->ContextRecord;
+	for (int i = 0; i < 30 && ctx.Rip; i++) {
+		HMODULE mod = nullptr;
+		char name[MAX_PATH] = "?";
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &mod)) {
+			GetModuleFileNameA(mod, name, MAX_PATH);
+			const char *b = strrchr(name, '\\');
+			printf("  #%02d %s+0x%llX\n", i, b ? b + 1 : name, (unsigned long long)(ctx.Rip - (DWORD64)mod));
+		}
+		DWORD64 base = 0;
+		PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
+		if (!fn) {
+			ctx.Rip = *(DWORD64 *)ctx.Rsp;
+			ctx.Rsp += 8;
+		} else {
+			void *hd = nullptr;
+			DWORD64 ef = 0;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fn, &ctx, &hd, &ef, nullptr);
+		}
+	}
+	fflush(stdout);
+	if (g_csv)
+		fflush(g_csv);
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// --- VRAM / pamiec ---
+static IDXGIAdapter3 *g_adapter3 = nullptr;
+static char g_adapter_name[128] = "";
+
+static void init_dxgi()
+{
+	obs_enter_graphics();
+	auto *dev = reinterpret_cast<ID3D11Device *>(gs_get_device_obj());
+	obs_leave_graphics();
+	if (!dev)
+		return;
+	IDXGIDevice *dxgi_dev = nullptr;
+	if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&dxgi_dev))) {
+		IDXGIAdapter *ad = nullptr;
+		if (SUCCEEDED(dxgi_dev->GetAdapter(&ad))) {
+			DXGI_ADAPTER_DESC d{};
+			if (SUCCEEDED(ad->GetDesc(&d)))
+				WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, g_adapter_name, sizeof(g_adapter_name), nullptr, nullptr);
+			ad->QueryInterface(__uuidof(IDXGIAdapter3), (void **)&g_adapter3);
+			ad->Release();
+		}
+		dxgi_dev->Release();
+	}
+}
+
+static double vram_mb()
+{
+	if (!g_adapter3)
+		return -1;
+	DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+	if (FAILED(g_adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+		return -1;
+	return double(info.CurrentUsage) / (1024.0 * 1024.0);
+}
+
+static double private_mb()
+{
+	PROCESS_MEMORY_COUNTERS_EX pmc{};
+	pmc.cb = sizeof(pmc);
+	if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc)))
+		return -1;
+	return double(pmc.PrivateUsage) / (1024.0 * 1024.0);
+}
+
+// --- render na watku grafiki ---
+static std::mutex g_mtx;
+static std::vector<obs_source_t *> g_render; // zrodla renderowane co klatke
+static gs_texrender_t *g_tr = nullptr;
+
+static void draw_cb(void *, uint32_t, uint32_t)
+{
+	if (!g_tr)
+		g_tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	std::lock_guard<std::mutex> lk(g_mtx);
+	for (obs_source_t *s : g_render) {
+		gs_texrender_reset(g_tr);
+		if (gs_texrender_begin(g_tr, W, H)) {
+			vec4 clear;
+			vec4_zero(&clear);
+			gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+			gs_ortho(0.0f, (float)W, 0.0f, (float)H, -100.0f, 100.0f);
+			gs_blend_state_push();
+			gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+			obs_source_video_render(s);
+			gs_blend_state_pop();
+			gs_texrender_end(g_tr);
+		}
+	}
+	g_gfx_frames++;
+}
+
+static std::string g_shape, g_poster;
+
+static obs_source_t *make_shape(const char *name, bool pub, const char *w = "1920 px", const char *h = "1080 px")
+{
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "Shader.Shader.File", g_shape.c_str());
+	obs_data_set_string(s, "Shader.Shader.Technique", "Draw");
+	obs_data_set_string(s, "Shader.Shader.Size.Width", w);
+	obs_data_set_string(s, "Shader.Shader.Size.Height", h);
+	obs_source_t *src = pub ? obs_source_create("streamfx-source-shader", name, s, nullptr) : obs_source_create_private("streamfx-source-shader", name, s);
+	obs_data_release(s);
+	if (src) {
+		obs_source_inc_showing(src);
+		obs_source_inc_active(src);
+	}
+	return src;
+}
+
+static obs_source_t *add_filter(obs_source_t *base, const char *id, const char *json)
+{
+	obs_data_t *s = obs_data_create_from_json(json);
+	obs_source_t *f = obs_source_create_private(id, id, s);
+	obs_data_release(s);
+	if (!f) {
+		printf("[BLAD] nie da sie utworzyc filtra %s\n", id);
+		g_errors++;
+		return nullptr;
+	}
+	obs_source_filter_add(base, f);
+	return f;
+}
+
+struct sample_t {
+	double t, vram, mem;
+	uint64_t frames, cycles;
+};
+
+int main(int argc, char **argv)
+{
+	SetUnhandledExceptionFilter(crash_filter);
+	if (argc < 7) {
+		printf("uzycie: holicfx-soak <holicfx.dll> <dane> <libobs/data/> <ksztalt.effect> <posterize.effect> <wynik.csv> [minuty=10] [min_cykli=1000] [rozgrzewka_s=90]\n");
+		return 2;
+	}
+	g_shape = argv[4];
+	g_poster = argv[5];
+	for (char &c : g_poster)
+		if (c == '\\')
+			c = '/';
+	double minutes = argc >= 8 ? atof(argv[7]) : 10.0;
+	uint64_t min_cycles = argc >= 9 ? strtoull(argv[8], nullptr, 10) : 1000;
+	double warm_s = argc >= 10 ? atof(argv[9]) : 90.0;
+	g_csv = fopen(argv[6], "w");
+	if (!g_csv)
+		return 6;
+
+	base_set_log_handler(log_handler, nullptr);
+	if (!obs_startup("en-US", nullptr, nullptr))
+		return 3;
+	obs_add_data_path(argv[3]);
+	obs_video_info ovi = {};
+	ovi.graphics_module = "libobs-d3d11";
+	ovi.fps_num = 60;
+	ovi.fps_den = 1;
+	ovi.base_width = ovi.output_width = W;
+	ovi.base_height = ovi.output_height = H;
+	ovi.output_format = VIDEO_FORMAT_NV12;
+	ovi.colorspace = VIDEO_CS_709;
+	ovi.range = VIDEO_RANGE_PARTIAL;
+	ovi.scale_type = OBS_SCALE_BICUBIC;
+	ovi.gpu_conversion = true;
+	if (obs_reset_video(&ovi) != OBS_VIDEO_SUCCESS)
+		return 4;
+	obs_audio_info oai = {};
+	oai.samples_per_sec = 48000;
+	oai.speakers = SPEAKERS_STEREO;
+	if (!obs_reset_audio(&oai))
+		return 4;
+	obs_module_t *mod = nullptr;
+	if (obs_open_module(&mod, argv[1], argv[2]) != MODULE_SUCCESS || !obs_init_module(mod))
+		return 5;
+	init_dxgi();
+
+	// --- stale zrodla ze wszystkimi filtrami naraz ---
+	obs_source_t *a = make_shape("soak-a", true);        // lancuch: blur, sdf, color, transform, shader
+	obs_source_t *b = make_shape("soak-b", true);        // dynamic mask z wejsciem a
+	obs_source_t *resize = make_shape("soak-rozmiar", true); // zmiana rozmiaru zrodla
+	obs_source_t *churn = make_shape("soak-obrot", true);    // baza dla cykli create/destroy
+	os_sleep_ms(300);                                      // stan showing/active ma sie ustalic (wyscig libobs w tick)
+	obs_source_t *keep[8] = {};
+	keep[0] = add_filter(a, "streamfx-filter-blur", "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":8}");
+	keep[1] = add_filter(a, "streamfx-filter-sdf-effects",
+			     "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":8,\"Filter.SDFEffects.Outline\":true,\"Filter.SDFEffects.Outline.Width\":4}");
+	keep[2] = add_filter(a, "streamfx-filter-color-grade", "{\"Filter.ColorGrade.Gain.Red\":80.0}");
+	keep[3] = add_filter(a, "streamfx-filter-transform", "{\"Camera.Mode\":0,\"Rotation.Z\":5.0}");
+	keep[4] = add_filter(a, "streamfx-filter-shader", (std::string("{\"Shader.Shader.File\":\"") + g_poster + "\",\"Shader.Shader.Technique\":\"RGB\"}").c_str());
+	keep[5] = add_filter(b, "streamfx-filter-dynamic-mask",
+			     "{\"Filter.DynamicMask.Input\":\"soak-a\",\"Filter.DynamicMask.Channel.Value.Channel.Alpha\":1.0,\"Filter.DynamicMask.Channel.Multiplier.Channel.Red\":1.0,"
+			     "\"Filter.DynamicMask.Channel.Multiplier.Channel.Green\":1.0,\"Filter.DynamicMask.Channel.Multiplier.Channel.Blue\":1.0,"
+			     "\"Filter.DynamicMask.Channel.Multiplier.Channel.Alpha\":1.0}");
+	obs_data_t *md = obs_data_create();
+	obs_data_set_string(md, "Source.Mirror.Source", "soak-a");
+	obs_source_t *mirror = obs_source_create_private("streamfx-source-mirror", "soak-lustro", md);
+	obs_data_release(md);
+	if (!mirror) {
+		printf("[BLAD] brak zrodla mirror\n");
+		g_errors++;
+	} else {
+		obs_source_inc_showing(mirror);
+		obs_source_inc_active(mirror);
+	}
+	{
+		std::lock_guard<std::mutex> lk(g_mtx);
+		g_render = {a, b, resize, churn};
+		if (mirror)
+			g_render.push_back(mirror);
+	}
+	obs_add_main_render_callback(draw_cb, nullptr);
+
+	printf("# soak: karta %s, %.1f min, min. cykli %llu, rozgrzewka %.0f s\n", g_adapter_name, minutes, (unsigned long long)min_cycles, warm_s);
+	fprintf(g_csv, "# karta=%s;minuty=%.1f;rozgrzewka_s=%.0f\nt_s;klatki_gpu;cykle;pamiec_mb;vram_mb;bledy\n", g_adapter_name, minutes, warm_s);
+
+	struct kind_t {
+		const char *id;
+		const char *json;
+	};
+	const std::string shader_json = std::string("{\"Shader.Shader.File\":\"") + g_poster + "\",\"Shader.Shader.Technique\":\"RGB\"}";
+	std::vector<kind_t> kinds = {
+		{"streamfx-filter-blur", "{\"Filter.Blur.Type\":\"dual_filtering\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":4}"},
+		{"streamfx-filter-blur", "{\"Filter.Blur.Type\":\"gaussian_linear\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}"},
+		{"streamfx-filter-sdf-effects", "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16}"},
+		{"streamfx-filter-color-grade", "{\"Filter.ColorGrade.Correction.Saturation\":50.0}"},
+		{"streamfx-filter-transform", "{\"Camera.Mode\":1,\"Rotation.Y\":30.0}"},
+		{"streamfx-filter-shader", shader_json.c_str()},
+		{"streamfx-filter-dynamic-mask", "{\"Filter.DynamicMask.Input\":\"soak-a\",\"Filter.DynamicMask.Channel.Value.Channel.Alpha\":0.5}"},
+	};
+
+	std::vector<sample_t> samples;
+	uint64_t cycles = 0, last_frames = 0;
+	double t0 = os_gettime_ns() / 1e9, last_sample = -10, last_progress = 0, last_resize = 0;
+	int resize_idx = 0;
+	bool hung = false;
+	const char *sizes[][2] = {{"1920 px", "1080 px"}, {"1280 px", "720 px"}, {"640 px", "360 px"}, {"1920 px", "1080 px"}, {"2560 px", "1440 px"}, {"1920 px", "1080 px"}};
+	while (true) {
+		double t = os_gettime_ns() / 1e9 - t0;
+		if (t >= minutes * 60.0 && cycles >= min_cycles)
+			break;
+		if (t > minutes * 60.0 + 600.0) {
+			printf("[BLAD] przekroczono limit czasu na cykle (%llu)\n", (unsigned long long)cycles);
+			g_errors++;
+			break;
+		}
+		// zmiana rozmiaru zrodla co 7 s
+		if (t - last_resize >= 7.0) {
+			last_resize = t;
+			resize_idx = (resize_idx + 1) % 6;
+			obs_data_t *s = obs_source_get_settings(resize);
+			obs_data_set_string(s, "Shader.Shader.Size.Width", sizes[resize_idx][0]);
+			obs_data_set_string(s, "Shader.Shader.Size.Height", sizes[resize_idx][1]);
+			obs_source_update(resize, s);
+			obs_data_release(s);
+		}
+		// jeden cykl create -> add -> render kilka klatek -> remove -> release
+		const kind_t &k = kinds[cycles % kinds.size()];
+		obs_data_t *s = obs_data_create_from_json(k.json);
+		obs_source_t *f = obs_source_create_private(k.id, k.id, s);
+		obs_data_release(s);
+		if (!f) {
+			printf("[BLAD] cykl %llu: nie utworzono %s\n", (unsigned long long)cycles, k.id);
+			g_errors++;
+		} else {
+			obs_source_filter_add(churn, f);
+			os_sleep_ms(40);
+			obs_source_filter_remove(churn, f);
+			obs_source_release(f);
+		}
+		cycles++;
+		if (cycles % 200 == 0)
+			obs_wait_for_destroy_queue();
+
+		// probka co 5 s + watchdog
+		if (t - last_sample >= 5.0) {
+			last_sample = t;
+			sample_t sm{t, vram_mb(), private_mb(), g_gfx_frames.load(), cycles};
+			samples.push_back(sm);
+			fprintf(g_csv, "%.0f;%llu;%llu;%.1f;%.1f;%d\n", t, (unsigned long long)sm.frames, (unsigned long long)cycles, sm.mem, sm.vram, g_errors.load());
+			fflush(g_csv);
+			printf("t=%4.0fs klatki=%llu cykle=%llu pamiec=%.1f MB vram=%.1f MB bledy=%d\n", t, (unsigned long long)sm.frames, (unsigned long long)cycles, sm.mem, sm.vram,
+			       g_errors.load());
+			fflush(stdout);
+			if (sm.frames == last_frames && t - last_progress >= 5.0) {
+				printf("[BLAD] zawieszenie watku grafiki: licznik klatek stoi od >= 5 s\n");
+				g_errors++;
+				hung = true;
+				break;
+			}
+			if (sm.frames != last_frames) {
+				last_frames = sm.frames;
+				last_progress = t;
+			}
+		}
+	}
+
+	double total_s = os_gettime_ns() / 1e9 - t0;
+	// ocena wzrostu: srednia z okna 60 s tuz po rozgrzewce vs srednia z ostatnich 60 s
+	// (pamiec i VRAM maja pilowy przebieg przez kolejke niszczenia, wiec porownanie pojedynczych probek mylilo)
+	auto window_avg = [&](double from, double to, double &mem, double &vr) {
+		double sm = 0, sv = 0;
+		int n = 0;
+		for (auto &x : samples)
+			if (x.t >= from && x.t < to) {
+				sm += x.mem;
+				sv += x.vram;
+				n++;
+			}
+		mem = n ? sm / n : 0;
+		vr = n ? sv / n : 0;
+		return n;
+	};
+	bool growth_ok = false;
+	double dm = 0, dv = 0;
+	{
+		double m0, v0, m1, v1;
+		int n0 = window_avg(warm_s, warm_s + 60.0, m0, v0);
+		int n1 = window_avg(total_s - 60.0, total_s + 1.0, m1, v1);
+		if (n0 >= 5 && n1 >= 5 && total_s - 60.0 >= warm_s + 60.0) {
+			dm = (m1 - m0) / m0 * 100.0;
+			dv = v0 > 0 ? (v1 - v0) / v0 * 100.0 : 0;
+			growth_ok = dm < 5.0 && dv < 5.0;
+			printf("Wzrost (srednia %0.f-%0.f s vs ostatnie 60 s): pamiec %.1f -> %.1f MB (%+.2f%%), VRAM %.1f -> %.1f MB (%+.2f%%)\n", warm_s, warm_s + 60.0, m0, m1, dm, v0, v1, dv);
+		} else {
+			printf("Za krotki test, zeby ocenic wzrost (potrzeba >= rozgrzewka + 120 s)\n");
+		}
+	}
+
+	// sprzatanie
+	obs_remove_main_render_callback(draw_cb, nullptr);
+	os_sleep_ms(300);
+	{
+		std::lock_guard<std::mutex> lk(g_mtx);
+		g_render.clear();
+	}
+	obs_enter_graphics();
+	if (g_tr)
+		gs_texrender_destroy(g_tr);
+	obs_leave_graphics();
+	for (obs_source_t *k : keep)
+		if (k)
+			obs_source_release(k);
+	if (mirror) {
+		obs_source_dec_active(mirror);
+		obs_source_dec_showing(mirror);
+		obs_source_release(mirror);
+	}
+	for (obs_source_t *s : {a, b, resize, churn}) {
+		obs_source_dec_active(s);
+		obs_source_dec_showing(s);
+		obs_source_remove(s);
+		obs_source_release(s);
+	}
+	obs_wait_for_destroy_queue();
+	obs_shutdown();
+
+	bool ok = !hung && g_errors == 0 && cycles >= min_cycles && growth_ok;
+	printf("== Soak %.0f s, cykli %llu (min %llu), klatek GPU %llu, bledy %d, zawieszenie %s, wzrost %s => %s\n", total_s, (unsigned long long)cycles,
+	       (unsigned long long)min_cycles, (unsigned long long)g_gfx_frames.load(), g_errors.load(), hung ? "TAK" : "nie", growth_ok ? "ok (<5%)" : "ZA DUZY / brak oceny",
+	       ok ? "PASS" : "FAIL");
+	fprintf(g_csv, "# wynik=%s;cykle=%llu;bledy=%d;wzrost_pamiec_proc=%.2f;wzrost_vram_proc=%.2f\n", ok ? "PASS" : "FAIL", (unsigned long long)cycles, g_errors.load(), dm, dv);
+	fclose(g_csv);
+	return ok ? 0 : 1;
+}
