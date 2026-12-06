@@ -63,6 +63,7 @@ struct frame_t {
 	const uint8_t *at(int x, int y) const { return &px[(size_t(y) * W + x) * 4]; }
 };
 
+static bool g_load_after = false; // true: po utworzeniu wywolaj obs_source_load (jak OBS przy wczytywaniu sceny => migracja ustawien)
 static std::mutex g_mtx;
 static obs_source_t *g_src = nullptr;
 static int g_target = 300;
@@ -198,6 +199,8 @@ static bool render_with_filter(const char *filter_id, const std::string &json, f
 		release_src(base);
 		return false;
 	}
+	if (g_load_after)
+		obs_source_load(flt);
 	obs_source_filter_add(base, flt);
 	bool ok = render_frames(base, out_frame, prev);
 	obs_source_filter_remove(base, flt);
@@ -656,6 +659,69 @@ int main(int argc, char **argv)
 			      std::abs(alpha(f, 960, 540) - 255) <= 2 && alpha(f, 1300, 540) == 0, "alfa(960,540)=%d alfa(1300,540)=%d", alpha(f, 960, 540),
 			      alpha(f, 1300, 540));
 		release_src(input);
+	}
+
+
+	// --- K4: zgodnosc ustawien StreamFX 0.12 (migracja przy wczytaniu sceny) ---
+	if (sekcja("zgodnosc")) {
+		g_load_after = true;
+		const char *V012 = "\"Version\":51539607918"; // 0.12.0.366 jak zapisuje StreamFX 0.12.0b366
+		struct par_t {
+			const char *nazwa, *id, *stare, *nowe;
+			bool rozni_sie_od_odniesienia;
+		};
+		std::string ver = std::string("{") + V012 + ",";
+		auto z_wersja = [&](const char *j) { return ver + std::string(j + 1); }; // wstaw Version na poczatek obiektu JSON
+		std::vector<std::pair<std::string, std::vector<std::string>>> dummy;
+		std::string pp = g_posterize_path;
+		for (char &c : pp)
+			if (c == '\\')
+				c = '/';
+		std::string shader_json = "{\"Shader.Shader.File\":\"" + pp + "\",\"Shader.Shader.Technique\":\"RGB\"}";
+		std::string mask_json = "{\"Filter.DynamicMask.Input\":\"hfx-maska-wejscie\",\"Filter.DynamicMask.Channel.Value.Channel.Alpha\":0.5}";
+		obs_source_t *mask_in = make_shape("hfx-maska-wejscie", true);
+		struct przyp_t {
+			std::string nazwa, id, a, b;
+			bool rozni;
+		};
+		std::vector<przyp_t> pr = {
+			// migracje z poprzednich wersji (stary format kluczy => to samo co nowy format)
+			{"blur: stary typ liczbowy (Version 0) = nowy tekstowy", "streamfx-filter-blur", "{\"Filter.Blur.Type\":1,\"Filter.Blur.Size\":16}",
+			 "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}", true},
+			{"blur: stary kierunkowy (Version 0) = nowy", "streamfx-filter-blur",
+			 "{\"Filter.Blur.Type\":0,\"Filter.Blur.Directional\":true,\"Filter.Blur.Directional.Angle\":45.0,\"Filter.Blur.Size\":16}",
+			 "{\"Filter.Blur.Type\":\"box\",\"Filter.Blur.SubType\":\"directional\",\"Filter.Blur.Angle\":45.0,\"Filter.Blur.Size\":16}", true},
+			{"transform: klucze 0.10 (Filter.Transform.*) = nowe", "streamfx-filter-transform",
+			 "{\"Version\":42949672960,\"Filter.Transform.Camera\":0,\"Filter.Transform.Rotation.Z\":180.0,\"Filter.Transform.Scale.X\":50.0}",
+			 "{\"Camera.Mode\":0,\"Rotation.Z\":180.0,\"Scale.X\":50.0}", true},
+			// format 0.12 (z polem Version zapisywanym przez StreamFX) = to samo co bez pola
+			{"blur: format 0.12 (Version 0.12.0.366)", "streamfx-filter-blur",
+			 z_wersja("{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}"),
+			 "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}", true},
+			{"sdf-effects: format 0.12", "streamfx-filter-sdf-effects",
+			 z_wersja("{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,\"Filter.SDFEffects.Glow.Outer.Color\":4278190335}"),
+			 "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,\"Filter.SDFEffects.Glow.Outer.Color\":4278190335}", true},
+			{"color-grade: format 0.12", "streamfx-filter-color-grade", z_wersja("{\"Filter.ColorGrade.Gain.Red\":50.0}"), "{\"Filter.ColorGrade.Gain.Red\":50.0}", true},
+			{"transform: format 0.12", "streamfx-filter-transform", z_wersja("{\"Camera.Mode\":0,\"Rotation.Z\":180.0}"), "{\"Camera.Mode\":0,\"Rotation.Z\":180.0}", true},
+			{"shader: format 0.12", "streamfx-filter-shader", z_wersja(shader_json.c_str()), shader_json, true},
+			{"dynamic-mask: format 0.12", "streamfx-filter-dynamic-mask", z_wersja(mask_json.c_str()), mask_json, true},
+		};
+		for (auto &p : pr) {
+			frame_t fa, fb;
+			bool oa = render_with_filter(p.id.c_str(), p.a, fa);
+			bool ob = render_with_filter(p.id.c_str(), p.b, fb);
+			if (!oa || !ob) {
+				check("zgodnosc", p.nazwa, false, "brak obrazu");
+				continue;
+			}
+			long over = 0, over_ref = 0;
+			double md = max_diff(fa, fb, &over, 0);
+			max_diff(fa, ref, &over_ref, 3);
+			check("zgodnosc", p.nazwa, over == 0 && (!p.rozni || over_ref > 1000), "roznica miedzy formatami %.0f (bajtow %ld), roznica od obrazu bez filtra: %ld bajtow", md, over,
+			      over_ref);
+		}
+		release_src(mask_in);
+		g_load_after = false;
 	}
 
 	// --- zakonczenie ---
