@@ -5,7 +5,7 @@
 #pragma once
 #include "common.hpp"
 
-#define S_PLUGIN_NAME "StreamFX"
+#define S_PLUGIN_NAME "HolicFX"
 #define S_PREFIX "streamfx-"
 
 #define D_TRANSLATE(x) obs_module_text(x)

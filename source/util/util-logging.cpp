@@ -32,5 +32,5 @@ void streamfx::util::logging::log(level lvl, const char* format, ...)
 	va_end(vargs);
 	va_end(vargs_copy);
 
-	blog(level_map.at(lvl), "[StreamFX] %s", buffer.data());
+	blog(level_map.at(lvl), "[HolicFX] %s", buffer.data());
 }
