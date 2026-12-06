@@ -52,7 +52,7 @@
 // Technique: Directional / Area
 //------------------------------------------------------------------------------
 float4 PSBlur1D(VertexInformation vtx) : TARGET {
-	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * GetKernelAt(0);
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * kernelAt(0);
 	bool is_odd = ((int(round(pSize)) % 2) == 1);
 		
 	// y = yes, s = skip, b = break

@@ -93,3 +93,9 @@ add_executable(holicfx-pomiar test/pomiar-e1.cpp)
 target_link_libraries(holicfx-pomiar PRIVATE OBS::libobs dxgi d3d11)
 target_compile_definitions(holicfx-pomiar PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
 target_compile_options(holicfx-pomiar PRIVATE /utf-8)
+
+# --- weryfikacja poprawnosci filtrow (test/weryfikacja-filtrow.cpp) ---
+add_executable(holicfx-weryfikacja test/weryfikacja-filtrow.cpp)
+target_link_libraries(holicfx-weryfikacja PRIVATE OBS::libobs)
+target_compile_definitions(holicfx-weryfikacja PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
+target_compile_options(holicfx-weryfikacja PRIVATE /utf-8)
