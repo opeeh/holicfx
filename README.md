@@ -19,11 +19,16 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 
 ## Status
 
-Early test version, Windows x64 only. Built and checked against OBS **33.0.3**: the plugin loads and renders its filters in a
-headless test (`test/test-ladowania.cpp`, Direct3D 11).
+Release candidate 1.0.0, Windows x64 only. Built and checked against OBS **33.0.3** (Direct3D 11, GTX 1650 and GTX 1080 Ti):
 
-Not verified: running inside the OBS GUI from this repository, old StreamFX scene collections, other OBS versions and other
-platforms. There is no installer and there are no release binaries yet.
+- `test/weryfikacja-filtrow.cpp`: 43 pixel-level checks of every filter's output plus StreamFX 0.12 / 0.10 settings
+  compatibility (old and new setting formats must render identically).
+- `test/soak.cpp`: 10-minute soak with all filters, 1500 create/destroy cycles and resizes; no errors, no hangs, no memory or
+  VRAM growth in steady state.
+- `pakiet/`: release archive builder and installer with SHA256 verification.
+
+Not verified: looks in the OBS GUI beyond the load check (manual checklist in the release notes), other OBS versions, other
+platforms. Known cost: SDF Effects needs about 6 ms per frame at 1080p on a GTX 1650 regardless of width.
 
 ## Building
 

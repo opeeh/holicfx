@@ -3,10 +3,13 @@
 # Wynik: <Wyjscie>\holicfx-<Wersja>-windows-x64-obs33.zip oraz plik .sha256 obok niego.
 param(
 	[Parameter(Mandatory = $true)][string]$Wersja,
-	[string]$Build = (Join-Path $PSScriptRoot '..\build'),
-	[string]$Wyjscie = (Join-Path $PSScriptRoot '..\build\pakiet')
+	[string]$Build,
+	[string]$Wyjscie
 )
 $ErrorActionPreference = 'Stop'
+# $PSScriptRoot bywa pusty w wartosciach domyslnych parametrow (PS 5.1), wiec domyslne liczymy tutaj
+if (-not $Build) { $Build = Join-Path $PSScriptRoot '..\build' }
+if (-not $Wyjscie) { $Wyjscie = Join-Path $PSScriptRoot '..\build\pakiet' }
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
 $dll = Join-Path $Build 'dist\obs-plugins\64bit\holicfx.dll'
 $dane = Join-Path $Build 'dist\data\obs-plugins\holicfx'
@@ -15,6 +18,7 @@ $nazwa = "holicfx-$Wersja-windows-x64-obs33"
 $tmp = Join-Path $Wyjscie $nazwa
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 New-Item -ItemType Directory -Force "$tmp\plugins\holicfx\bin\64bit" | Out-Null
+$tmp = (Resolve-Path $tmp).Path   # bez ".." w sciezce, inaczej Substring ponizej liczy zle
 Copy-Item $dll "$tmp\plugins\holicfx\bin\64bit\"
 Copy-Item $dane "$tmp\plugins\holicfx\data" -Recurse
 Copy-Item "$PSScriptRoot\instaluj.ps1", "$PSScriptRoot\odinstaluj.ps1" $tmp
