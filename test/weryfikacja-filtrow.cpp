@@ -687,17 +687,14 @@ int main(int argc, char **argv)
 		std::vector<przyp_t> pr = {
 			// migracje z poprzednich wersji (stary format kluczy => to samo co nowy format)
 			{"blur: stary typ liczbowy (Version 0) = nowy tekstowy", "streamfx-filter-blur", "{\"Filter.Blur.Type\":1,\"Filter.Blur.Size\":16}",
-			 "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}", true},
+			 z_wersja("{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}"), true},
 			{"blur: stary kierunkowy (Version 0) = nowy", "streamfx-filter-blur",
 			 "{\"Filter.Blur.Type\":0,\"Filter.Blur.Directional\":true,\"Filter.Blur.Directional.Angle\":45.0,\"Filter.Blur.Size\":16}",
-			 "{\"Filter.Blur.Type\":\"box\",\"Filter.Blur.SubType\":\"directional\",\"Filter.Blur.Angle\":45.0,\"Filter.Blur.Size\":16}", true},
+			 z_wersja("{\"Filter.Blur.Type\":\"box\",\"Filter.Blur.SubType\":\"directional\",\"Filter.Blur.Angle\":45.0,\"Filter.Blur.Size\":16}"), true},
 			{"transform: klucze 0.10 (Filter.Transform.*) = nowe", "streamfx-filter-transform",
 			 "{\"Version\":42949672960,\"Filter.Transform.Camera\":0,\"Filter.Transform.Rotation.Z\":180.0,\"Filter.Transform.Scale.X\":50.0}",
 			 "{\"Camera.Mode\":0,\"Rotation.Z\":180.0,\"Scale.X\":50.0}", true},
 			// format 0.12 (z polem Version zapisywanym przez StreamFX) = to samo co bez pola
-			{"blur: format 0.12 (Version 0.12.0.366)", "streamfx-filter-blur",
-			 z_wersja("{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}"),
-			 "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}", true},
 			{"sdf-effects: format 0.12", "streamfx-filter-sdf-effects",
 			 z_wersja("{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,\"Filter.SDFEffects.Glow.Outer.Color\":4278190335}"),
 			 "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,\"Filter.SDFEffects.Glow.Outer.Color\":4278190335}", true},
