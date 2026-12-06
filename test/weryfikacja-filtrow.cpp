@@ -22,6 +22,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -144,7 +145,11 @@ static bool render_frames(obs_source_t *src, frame_t &last, frame_t *prev = null
 }
 
 // ---------- tworzenie zrodel ----------
-static std::string g_shape_path, g_posterize_path;
+static std::string g_shape_path, g_posterize_path, g_sekcje;
+static bool sekcja(const char *n)
+{
+	return g_sekcje.empty() || g_sekcje.find(n) != std::string::npos;
+}
 
 static obs_source_t *make_shape(const char *name, bool is_public)
 {
@@ -159,6 +164,10 @@ static obs_source_t *make_shape(const char *name, bool is_public)
 	if (src) {
 		obs_source_inc_showing(src);
 		obs_source_inc_active(src);
+		// libobs: tick watku grafiki przechodzi po source->filters bez blokady, gdy zrodlo zmienia stan
+		// showing/active. Dodanie filtra w tym oknie ma wyscig (obs_source_video_tick, obs-source.c:1430),
+		// wiec czekamy, az stan sie ustali (to cecha libobs, nie wtyczki).
+		os_sleep_ms(150);
 	}
 	return src;
 }
@@ -176,6 +185,7 @@ static void release_src(obs_source_t *s)
 // Szkielet przypadku: zrodlo-ksztalt + filtr z JSON-em ustawien -> klatka wynikowa.
 static bool render_with_filter(const char *filter_id, const std::string &json, frame_t &out_frame, frame_t *prev = nullptr)
 {
+	out("# render: %s %s", filter_id, json.c_str());
 	obs_source_t *base = make_shape("hfx-baza", false);
 	if (!base)
 		return false;
@@ -314,8 +324,50 @@ static void check(const char *komponent, const std::string &nazwa, bool ok, cons
 	out("%s | %-12s | %-52s | %s", ok ? "PASS" : "FAIL", komponent, nazwa.c_str(), buf);
 }
 
+
+// Przy awarii wypisuje kod, adres i stos jako modul+offset (rozwiazanie przez pdb zbudowanego dll).
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
+{
+	char buf[4096];
+	int n = snprintf(buf, sizeof(buf), "\n[AWARIA] kod 0x%08lX adres %p", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress);
+	if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
+		n += snprintf(buf + n, sizeof(buf) - n, " (%s adresu %p)", ep->ExceptionRecord->ExceptionInformation[0] ? "zapis" : "odczyt",
+			      (void *)ep->ExceptionRecord->ExceptionInformation[1]);
+	n += snprintf(buf + n, sizeof(buf) - n, "\n");
+	CONTEXT ctx = *ep->ContextRecord;
+	for (int i = 0; i < 40 && ctx.Rip; i++) {
+		HMODULE mod = nullptr;
+		char name[MAX_PATH] = "?";
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &mod)) {
+			GetModuleFileNameA(mod, name, MAX_PATH);
+			const char *b = strrchr(name, '\\');
+			n += snprintf(buf + n, sizeof(buf) - n, "  #%02d %s+0x%llX\n", i, b ? b + 1 : name, (unsigned long long)(ctx.Rip - (DWORD64)mod));
+		} else {
+			n += snprintf(buf + n, sizeof(buf) - n, "  #%02d %p\n", i, (void *)ctx.Rip);
+		}
+		DWORD64 base = 0;
+		PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
+		if (!fn) {
+			ctx.Rip = *(DWORD64 *)ctx.Rsp;
+			ctx.Rsp += 8;
+		} else {
+			void *hd = nullptr;
+			DWORD64 ef = 0;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fn, &ctx, &hd, &ef, nullptr);
+		}
+	}
+	printf("%s", buf);
+	if (g_report)
+		fprintf(g_report, "%s", buf);
+	fflush(stdout);
+	if (g_report)
+		fflush(g_report);
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+
 int main(int argc, char **argv)
 {
+	SetUnhandledExceptionFilter(crash_filter);
 	if (argc < 6) {
 		printf("uzycie: holicfx-weryfikacja <holicfx.dll> <dane holicfx> <libobs/data/> <ksztalt.effect> <posterize.effect> [raport.txt]\n");
 		return 2;
@@ -324,6 +376,8 @@ int main(int argc, char **argv)
 	g_posterize_path = argv[5];
 	if (argc >= 7)
 		g_report = fopen(argv[6], "w");
+	if (const char *e = getenv("HOLICFX_SEKCJE"))
+		g_sekcje = e; // np. "sdf,blur" (puste = wszystkie)
 	if (const char *e = getenv("HOLICFX_KLATKI"))
 		g_target = std::max(60, atoi(e));
 
@@ -381,7 +435,7 @@ int main(int argc, char **argv)
 	      "alfa(960,540)=%d alfa(1300,540)=%d szer.krawedzi=%d", alpha(ref, 960, 540), alpha(ref, 1300, 540), ref_edge);
 
 	// --- BLUR ---
-	{
+	if (sekcja("blur")) {
 		const char *types[] = {"box", "box_linear", "gaussian", "gaussian_linear"};
 		int widths[3] = {0, 0, 0};
 		for (const char *t : types) {
@@ -419,7 +473,7 @@ int main(int argc, char **argv)
 	}
 
 	// --- SDF EFFECTS ---
-	{
+	if (sekcja("sdf")) {
 		frame_t f;
 		// glow zewnetrzny, czerwony 0xFF0000FF (ABGR)
 		if (render_with_filter("streamfx-filter-sdf-effects",
@@ -455,7 +509,7 @@ int main(int argc, char **argv)
 	}
 
 	// --- COLOR GRADE ---
-	{
+	if (sekcja("color")) {
 		frame_t f;
 		double m[3];
 		long n = 0;
@@ -488,7 +542,7 @@ int main(int argc, char **argv)
 	}
 
 	// --- TRANSFORM (3D): tryb ortograficzny ---
-	{
+	if (sekcja("transform")) {
 		frame_t f;
 		// obrot o 180 st. wokol osi Z: kolo zostaje, prostokat trafia na (1470,255)
 		if (render_with_filter("streamfx-filter-transform", "{\"Camera.Mode\":0,\"Rotation.Z\":180.0}", f)) {
@@ -518,7 +572,7 @@ int main(int argc, char **argv)
 	}
 
 	// --- SHADER (filtr z data/examples/shaders) ---
-	{
+	if (sekcja("shader")) {
 		frame_t f;
 		std::string pp = g_posterize_path;
 		for (char &c : pp)
@@ -547,7 +601,7 @@ int main(int argc, char **argv)
 	}
 
 	// --- MIRROR ---
-	{
+	if (sekcja("mirror")) {
 		obs_source_t *orig = make_shape("hfx-oryginal", true);
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "Source.Mirror.Source", "hfx-oryginal");
@@ -574,7 +628,7 @@ int main(int argc, char **argv)
 	}
 
 	// --- DYNAMIC MASK ---
-	{
+	if (sekcja("mask")) {
 		obs_source_t *input = make_shape("hfx-maska-wejscie", true);
 		frame_t f;
 		const std::string K = "\"Filter.DynamicMask.Channel.";
