@@ -18,9 +18,14 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 
 ## Install
 
-1. Download `holicfx-0.9.0-windows-x64-obs33.zip` from [Releases](https://github.com/opeeh/holicfx/releases).
-2. Close OBS, extract the archive and double-click `install.bat`.
+1. Download `holicfx-0.9.0-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
+2. Close OBS and run the installer. No administrator rights are needed.
 3. Start OBS, right-click a source, choose **Filters** and add an effect from **Effect Filters**.
+
+Windows may show "Windows protected your PC" because the installer is not code-signed yet. Click **More info**, then
+**Run anyway**. To uninstall, use **Settings → Apps → HolicFX**.
+
+Portable OBS: download the `.zip` instead and follow `README.txt` inside it.
 
 Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up your scene collection before first use.
 

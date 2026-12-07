@@ -46,7 +46,7 @@ To install a local build in OBS 33 (the new plugin layout, no "legacy location" 
 `dist\data\obs-plugins\holicfx\` to `...\holicfx\data\`. Portable OBS does not read that folder; use `obs-plugins\64bit\`
 and `data\obs-plugins\holicfx\` there.
 
-To build the release archive with the installer:
+To build the release archive and the installer (`setup.exe` needs Inno Setup 6, `winget install JRSoftware.InnoSetup`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File <R>\packageuild-package.ps1 -Version 0.9.0
