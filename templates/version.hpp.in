@@ -22,7 +22,9 @@
 #define STREAMFX_VERSION_TWEAK @PROJECT_VERSION_TWEAK@u
 #define STREAMFX_VERSION_PRERELEASE "@_VERSION_PRERELEASE@"
 #define STREAMFX_VERSION_BUILD "@_VERSION_BUILD@"
-#define STREAMFX_VERSION                                                                          \
-	STREAMFX_MAKE_VERSION(STREAMFX_VERSION_MAJOR, STREAMFX_VERSION_MINOR, STREAMFX_VERSION_PATCH, \
-						  STREAMFX_VERSION_TWEAK)
+// STREAMFX_VERSION is the settings format version that is written into every filter's settings ("Version") and compared
+// by the migrate() functions. It is deliberately independent of the HolicFX release number: HolicFX releases start at
+// 0.9, which is lower than StreamFX 0.12, and writing it would make the 0.8/0.11 migrations run again on every load.
+// Raise it only when a new settings migration is added, never lower it.
+#define STREAMFX_VERSION STREAMFX_MAKE_VERSION(1, 0, 0, 0)
 #define STREAMFX_VERSION_STRING "@_VERSION_THIN@"
