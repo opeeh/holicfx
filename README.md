@@ -45,7 +45,7 @@ Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up yo
 (GeForce GTX 1650 and GTX 1080 Ti;
 performance also measured on an RTX 4070 SUPER).
 
-- Every filter is checked at the pixel level (43 checks), including StreamFX 0.10 / 0.12 settings compatibility.
+- Every filter is checked at the pixel level (61 checks), including StreamFX 0.10 / 0.12 settings compatibility.
 - A 10-minute soak test with all filters, 1500 create/destroy cycles and resizes shows no errors, hangs or memory growth.
 - Blur, SDF Effects, Color Grade and 3D Transform were checked in a real OBS 33.0.3 window.
 

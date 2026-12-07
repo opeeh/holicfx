@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Version 0.10.0. No settings migration: existing scenes keep their values and look the same.
+Version 0.9.1. No settings migration: existing scenes keep their values and look the same.
 
 ### Changed
 - SDF Effects computes its distance field with Jump Flooding: about log2(range) passes per frame (8 for 256 px), where the

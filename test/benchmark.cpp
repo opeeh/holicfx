@@ -435,7 +435,7 @@ int main(int argc, char **argv)
 
 	std::vector<cfg_t> cfgs;
 	// Blur: types x sizes (area). Up to 0.9.0 the size was clamped (box 128 px, gaussian 64 px) and
-	// truncated to whole pixels; since 0.10 it is continuous from 0 to 256 px.
+	// truncated to whole pixels; since HolicFX 0.9.1 it is continuous from 0 to 256 px.
 	for (const char *t : {"box", "box_linear", "gaussian", "gaussian_linear"})
 		for (const char *sz : {"4", "12.5", "16", "32", "64", "128", "256"})
 			cfgs.push_back({std::string("blur ") + t + " " + sz + "px", "streamfx-filter-blur",

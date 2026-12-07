@@ -494,7 +494,7 @@ int main(int argc, char **argv)
 			check("blur", "dual_filtering 4 levels: wider edge, smaller gradient", ew >= 6 && interior_gradient(f) < 0.8 * ref_grad,
 			      "edge width %d, gradient %.3f", ew, interior_gradient(f));
 		}
-		// 0.10: continuous size, 0 = no blur, sizes up to 256 (downscaled passes), directional
+		// HolicFX 0.9.1: continuous size, 0 = no blur, sizes up to 256 (downscaled passes), directional
 		for (const char *t : {"box", "gaussian", "gaussian_linear"}) {
 			double o[3] = {-1, -1, -1};
 			const char *sz[3] = {"12", "12.5", "13"};
@@ -563,7 +563,7 @@ int main(int argc, char **argv)
 			check("sdf-effects", "outline: white, outward ~width/2 = 8 px (6..10)", ext >= 6 && ext <= 10 && p[0] > 240 && p[1] > 240 && p[2] > 240,
 			      "extent(alpha>200)=%d, RGBA at midpoint=%d,%d,%d,%d", ext, p[0], p[1], p[2], p[3]);
 		}
-		// 0.10: wide effects are complete on the first frames (Jump Flooding, no convergence over time)
+		// HolicFX 0.9.1: wide effects are complete on the first frames (Jump Flooding, no convergence over time)
 		for (int width : {64, 256}) {
 			std::string js = "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":" + std::to_string(width) +
 					 ",\"Filter.SDFEffects.Glow.Outer.Sharpness\":0,\"Filter.SDFEffects.Glow.Outer.Color\":4278190335,\"Filter.SDFEffects.Glow.Outer.Alpha\":100}";
