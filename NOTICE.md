@@ -17,8 +17,8 @@ and does not link against Qt, so the GPLv2 terms apply.
 Base: the public StreamFX source, branch `root`, commit `99352c80` (`git describe`: `0.12.0b366-1-g99352c80`).
 The upstream history is preserved in this repository; HolicFX changes are separate commits on top of it.
 
-Main changes from the original: a new `CMakeLists.txt` (the original is kept as `CMakeLists.streamfx-oryginal.txt`),
-building only the video filters against libobs from OBS Studio 33.0.3 (patch `patches/obs-studio-33-libobs-bez-ui.patch`),
+Main changes from the original: a new `CMakeLists.txt` (the original is kept as `CMakeLists.streamfx-original.txt`),
+building only the video filters against libobs from OBS Studio 33.0.3 (patch `patches/obs-studio-33-libobs-only.patch`),
 fixes in `source/gfx/gfx-mipmapper.cpp`, `source/obs/gs/gs-mipmapper.cpp`, `source/plugin.cpp`,
 `data/effects/blur/gaussian-linear.effect` and the blur settings migration, and tests in `test/`. The Qt UI, the updater, the
 FFmpeg encoders, the NVIDIA components, the media files and the original CI configuration were removed.

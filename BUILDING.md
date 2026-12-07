@@ -18,7 +18,7 @@ git -C <R> submodule update --init third-party/obs-studio third-party/nlohmann-j
 OBS 33.0.3 is built as libobs only (no Qt, no plugins). The patch turns the rest off:
 
 ```powershell
-git -C <R>\third-party\obs-studio apply <R>\patches\obs-studio-33-libobs-bez-ui.patch
+git -C <R>\third-party\obs-studio apply <R>\patches\obs-studio-33-libobs-only.patch
 ```
 
 ## 3. Build libobs
@@ -49,12 +49,12 @@ and `data\obs-plugins\holicfx\` there.
 To build the release archive with the installer:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File <R>\pakiet\zbuduj-pakiet.ps1 -Wersja 0.9.0
+powershell -ExecutionPolicy Bypass -File <R>\packageuild-package.ps1 -Version 0.9.0
 ```
 
 ## 5. Headless tests
 
-Copy the test programs from `<R>\build\RelWithDebInfo\` (`holicfx-test.exe`, `holicfx-weryfikacja.exe`, `holicfx-soak.exe`)
+Copy the test programs from `<R>\build\RelWithDebInfo\` (`holicfx-test.exe`, `holicfx-verify.exe`, `holicfx-soak.exe`)
 to the folder with `obs.dll` and `libobs-d3d11.dll` (`<R>\third-party\obs-studio\build_x64\rundir\RelWithDebInfo\bin\64bit\`),
 because libobs loads its graphics module from the program folder. The OBS dependency folder
 (`<R>\third-party\obs-studio\.deps\obs-deps-*-x64\bin`) must be on `PATH`. Then, from that folder:

@@ -158,7 +158,7 @@ std::filesystem::path streamfx::config_file_path(std::string_view file)
 
 bool streamfx::open_url(std::string_view url)
 {
-	// HolicFX: bez Qt - otwieranie linku przez system.
+	// HolicFX: no Qt, so the link is opened by the system.
 	std::string u{url};
 	auto r = reinterpret_cast<intptr_t>(ShellExecuteA(nullptr, "open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
 	return r > 32;

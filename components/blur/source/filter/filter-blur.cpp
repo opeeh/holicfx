@@ -235,7 +235,7 @@ void blur_instance::migrate(obs_data_t* settings, uint64_t version)
 		} else {
 			obs_data_set_string(settings, ST_KEY_TYPE, "box");
 		}
-		// (klucz starego i nowego typu jest ten sam, wiec nie wolno go tu usuwac - upstream usuwal i typ wracal do domyslnego)
+		// (the old and new type use the same key, so it must not be removed here; upstream removed it and the type fell back to the default)
 
 		/// Directional Blur
 		bool directional = obs_data_get_bool(settings, "Filter.Blur.Directional");

@@ -14,5 +14,5 @@
 /.vs
 /#Build
 
-# HolicFX: konfiguracja tworzona przez test ladowania
+# HolicFX: configuration created by the load test
 /holicfx

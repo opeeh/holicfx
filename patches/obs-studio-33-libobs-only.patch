@@ -7,7 +7,7 @@ index 7ae561131..17772053a 100644
    add_subdirectory(libobs-metal)
  endif()
 -add_subdirectory(plugins)
-+# HolicFX: bez pluginow OBS
++# HolicFX: no OBS plugins
 +# add_subdirectory(plugins)
 +set_obs_core_modules()
  
