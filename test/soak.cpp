@@ -1,15 +1,15 @@
-// HolicFX: test dlugotrwalej stabilnosci (soak) bez okna OBS (K5).
+// HolicFX: long-running stability test (soak) without the OBS window (K5).
 //
-// Startuje libobs (D3D11, 1920x1080, 60 FPS) i przez <minuty> minut:
-//  - renderuje na GPU zestaw zrodel ze WSZYSTKIMI filtrami naraz: blur, sdf-effects, color-grade, transform,
-//    shader (filtr), dynamic-mask, mirror (zrodlo) oraz zrodlo Shader o zmiennym rozmiarze;
-//  - w petli tworzy i niszczy instancje wszystkich typow (cykle create/add/render/remove/release);
-//  - co 5 s zapisuje: liczbe klatek, pamiec procesu (private bytes), VRAM procesu (DXGI), cykle, bledy;
-//  - watchdog: jesli licznik klatek watku grafiki nie rosnie przez 5 s -> "zawieszenie".
-// Kryteria PASS: brak awarii i zawieszen, 0 bledow w logu libobs, >= <min_cykli> cykli,
-// wzrost pamieci procesu i VRAM < 5% miedzy koncem rozgrzewki a koncem testu.
+// Starts libobs (D3D11, 1920x1080, 60 FPS) and for <minutes> minutes:
+//  - renders on the GPU a set of sources with ALL filters at once: blur, sdf-effects, color-grade, transform,
+//    shader (filter), dynamic-mask, mirror (source), plus a Shader source of variable size;
+//  - in a loop creates and destroys instances of all types (create/add/render/remove/release cycles);
+//  - every 5 s records: frame count, process memory (private bytes), process VRAM (DXGI), cycles, errors;
+//  - watchdog: if the graphics thread frame counter does not advance for 5 s -> "hang".
+// PASS criteria: no crashes or hangs, 0 libobs log errors, >= <min_cycles> cycles,
+// process memory and VRAM growth < 5% between the end of warm-up and the end of the test.
 //
-// Uzycie: holicfx-soak <holicfx.dll> <dane holicfx> <libobs/data/> <ksztalt.effect> <posterize.effect> <wynik.csv> [minuty=10] [min_cykli=1000] [rozgrzewka_s=90]
+// Usage: holicfx-soak <holicfx.dll> <holicfx data> <libobs/data/> <shape.effect> <posterize.effect> <result.csv> [minutes=10] [min_cycles=1000] [warmup_s=90]
 #include <obs.h>
 #include <obs-module.h>
 #include <graphics/graphics.h>
@@ -44,13 +44,13 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	if (lvl <= LOG_ERROR)
 		g_errors++;
-	printf("[%s] %s\n", lvl <= LOG_ERROR ? "BLAD" : "UWAGA", buf);
+	printf("[%s] %s\n", lvl <= LOG_ERROR ? "ERROR" : "WARNING", buf);
 	fflush(stdout);
 }
 
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
 {
-	printf("\n[AWARIA] kod 0x%08lX adres %p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress);
+	printf("\n[CRASH] code 0x%08lX address %p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress);
 	CONTEXT ctx = *ep->ContextRecord;
 	for (int i = 0; i < 30 && ctx.Rip; i++) {
 		HMODULE mod = nullptr;
@@ -77,7 +77,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
 	return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// --- VRAM / pamiec ---
+// --- VRAM / memory ---
 static IDXGIAdapter3 *g_adapter3 = nullptr;
 static char g_adapter_name[128] = "";
 
@@ -121,9 +121,9 @@ static double private_mb()
 	return double(pmc.PrivateUsage) / (1024.0 * 1024.0);
 }
 
-// --- render na watku grafiki ---
+// --- rendering on the graphics thread ---
 static std::mutex g_mtx;
-static std::vector<obs_source_t *> g_render; // zrodla renderowane co klatke
+static std::vector<obs_source_t *> g_render; // sources rendered every frame
 static gs_texrender_t *g_tr = nullptr;
 
 static void draw_cb(void *, uint32_t, uint32_t)
@@ -149,7 +149,7 @@ static void draw_cb(void *, uint32_t, uint32_t)
 }
 
 
-// Rozwija #include jak wtyczka (libobs sam tego nie robi) - tylko do diagnostyki wycieku.
+// Expands #include like the plugin does (libobs does not) - only for leak diagnostics.
 static std::string expand_effect(const std::string &path, bool top)
 {
 	std::string dir = path.substr(0, path.find_last_of("/\\") + 1), out;
@@ -201,7 +201,7 @@ static obs_source_t *add_filter(obs_source_t *base, const char *id, const char *
 	obs_source_t *f = obs_source_create_private(id, id, s);
 	obs_data_release(s);
 	if (!f) {
-		printf("[BLAD] nie da sie utworzyc filtra %s\n", id);
+		printf("[ERROR] cannot create filter %s\n", id);
 		g_errors++;
 		return nullptr;
 	}
@@ -218,7 +218,7 @@ int main(int argc, char **argv)
 {
 	SetUnhandledExceptionFilter(crash_filter);
 	if (argc < 7) {
-		printf("uzycie: holicfx-soak <holicfx.dll> <dane> <libobs/data/> <ksztalt.effect> <posterize.effect> <wynik.csv> [minuty=10] [min_cykli=1000] [rozgrzewka_s=90]\n");
+		printf("usage: holicfx-soak <holicfx.dll> <holicfx data> <libobs/data/> <shape.effect> <posterize.effect> <result.csv> [minutes=10] [min_cycles=1000] [warmup_s=90]\n");
 		return 2;
 	}
 	g_shape = argv[4];
@@ -260,12 +260,12 @@ int main(int argc, char **argv)
 		return 5;
 	init_dxgi();
 
-	// --- stale zrodla ze wszystkimi filtrami naraz ---
-	obs_source_t *a = make_shape("soak-a", true);        // lancuch: blur, sdf, color, transform, shader
-	obs_source_t *b = make_shape("soak-b", true);        // dynamic mask z wejsciem a
-	obs_source_t *resize = make_shape("soak-rozmiar", true); // zmiana rozmiaru zrodla
-	obs_source_t *churn = make_shape("soak-obrot", true);    // baza dla cykli create/destroy
-	os_sleep_ms(300);                                      // stan showing/active ma sie ustalic (wyscig libobs w tick)
+	// --- persistent sources with all filters at once ---
+	obs_source_t *a = make_shape("soak-a", true);        // chain: blur, sdf, color, transform, shader
+	obs_source_t *b = make_shape("soak-b", true);        // dynamic mask with input a
+	obs_source_t *resize = make_shape("soak-resize", true); // source size change
+	obs_source_t *churn = make_shape("soak-churn", true);    // base for create/destroy cycles
+	os_sleep_ms(300);                                      // let the showing/active state settle (libobs race in tick)
 	obs_source_t *keep[8] = {};
 	keep[0] = add_filter(a, "streamfx-filter-blur", "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":8}");
 	keep[1] = add_filter(a, "streamfx-filter-sdf-effects",
@@ -279,10 +279,10 @@ int main(int argc, char **argv)
 			     "\"Filter.DynamicMask.Channel.Multiplier.Channel.Alpha\":1.0}");
 	obs_data_t *md = obs_data_create();
 	obs_data_set_string(md, "Source.Mirror.Source", "soak-a");
-	obs_source_t *mirror = obs_source_create_private("streamfx-source-mirror", "soak-lustro", md);
+	obs_source_t *mirror = obs_source_create_private("streamfx-source-mirror", "soak-mirror", md);
 	obs_data_release(md);
 	if (!mirror) {
-		printf("[BLAD] brak zrodla mirror\n");
+		printf("[ERROR] mirror source missing\n");
 		g_errors++;
 	} else {
 		obs_source_inc_showing(mirror);
@@ -296,8 +296,8 @@ int main(int argc, char **argv)
 	}
 	obs_add_main_render_callback(draw_cb, nullptr);
 
-	printf("# soak: karta %s, %.1f min, min. cykli %llu, rozgrzewka %.0f s\n", g_adapter_name, minutes, (unsigned long long)min_cycles, warm_s);
-	fprintf(g_csv, "# karta=%s;minuty=%.1f;rozgrzewka_s=%.0f\nt_s;klatki_gpu;cykle;pamiec_mb;vram_mb;bledy\n", g_adapter_name, minutes, warm_s);
+	printf("# soak: card %s, %.1f min, min. cycles %llu, warm-up %.0f s\n", g_adapter_name, minutes, (unsigned long long)min_cycles, warm_s);
+	fprintf(g_csv, "# card=%s;minutes=%.1f;warmup_s=%.0f\nt_s;gpu_frames;cycles;memory_mb;vram_mb;errors\n", g_adapter_name, minutes, warm_s);
 
 	struct kind_t {
 		const char *id;
@@ -314,9 +314,9 @@ int main(int argc, char **argv)
 		{"streamfx-filter-dynamic-mask", "{\"Filter.DynamicMask.Input\":\"soak-a\",\"Filter.DynamicMask.Channel.Value.Channel.Alpha\":0.5}"},
 	};
 
-	const char *ok_env = getenv("HOLICFX_SOAK_RODZAJ"); // indeks rodzaju filtra 0..6: cykle tylko tego rodzaju (diagnostyka wycieku)
+	const char *ok_env = getenv("HOLICFX_SOAK_KIND"); // filter kind index 0..6: cycle only this kind (leak diagnostics)
 	int only_kind = ok_env ? atoi(ok_env) : -1;
-	const char *cu_env = getenv("HOLICFX_SOAK_CYKLE_DO_S"); // po tylu sekundach przestan tworzyc/niszczyc (sprawdza, czy pamiec wraca)
+	const char *cu_env = getenv("HOLICFX_SOAK_CHURN_UNTIL_S"); // stop creating/destroying after this many seconds (checks whether memory comes back)
 	double churn_until = cu_env ? atof(cu_env) : 0;
 	double churn_end_t = -1, churn_end_mem = 0, start_mem = private_mb();
 	std::vector<sample_t> samples;
@@ -330,11 +330,11 @@ int main(int argc, char **argv)
 		if (t >= minutes * 60.0 && (cycles >= min_cycles || only_kind >= 0))
 			break;
 		if (t > minutes * 60.0 + 600.0) {
-			printf("[BLAD] przekroczono limit czasu na cykle (%llu)\n", (unsigned long long)cycles);
+			printf("[ERROR] time limit for cycles exceeded (%llu)\n", (unsigned long long)cycles);
 			g_errors++;
 			break;
 		}
-		// zmiana rozmiaru zrodla co 7 s
+		// change the source size every 7 s
 		if (t - last_resize >= 7.0) {
 			last_resize = t;
 			resize_idx = (resize_idx + 1) % 6;
@@ -344,23 +344,23 @@ int main(int argc, char **argv)
 			obs_source_update(resize, s);
 			obs_data_release(s);
 		}
-		// jeden cykl create -> add -> render kilka klatek -> remove -> release
-		if (only_kind == 100) { // diagnostyka: sama kompilacja/zwolnienie efektu libobs (bez wtyczki)
-			const char *ef = getenv("HOLICFX_SOAK_EFEKT");
+		// one cycle: create -> add -> render a few frames -> remove -> release
+		if (only_kind == 100) { // diagnostics: just compiling/freeing a libobs effect (no plugin)
+			const char *ef = getenv("HOLICFX_SOAK_EFFECT");
 			std::string path = std::string(argv[2]) + "/" + (ef ? ef : "effects/standard.effect");
 			std::string code = expand_effect(path, true);
 			obs_enter_graphics();
 			char *err = nullptr;
 			gs_effect_t *fx = gs_effect_create(code.c_str(), path.c_str(), &err);
 			if (!fx && cycles == 0)
-				printf("[diagnostyka] efekt nie skompilowany: %s\n", err ? err : "?");
+				printf("[diagnostics] effect did not compile: %s\n", err ? err : "?");
 			bfree(err);
 			if (fx)
 				gs_effect_destroy(fx);
 			obs_leave_graphics();
 			cycles++;
 			os_sleep_ms(10);
-		} else if (only_kind >= (int)kinds.size() || (churn_until > 0 && t > churn_until) || cycles >= min_cycles) { // po zadanej liczbie cykli: tylko render ze wszystkimi filtrami
+		} else if (only_kind >= (int)kinds.size() || (churn_until > 0 && t > churn_until) || cycles >= min_cycles) { // after the requested number of cycles: render only, with all filters
 			if (churn_end_t < 0) {
 				churn_end_t = t;
 				churn_end_mem = private_mb();
@@ -372,10 +372,10 @@ int main(int argc, char **argv)
 			obs_source_t *f = obs_source_create_private(k.id, k.id, s);
 			obs_data_release(s);
 			if (!f) {
-				printf("[BLAD] cykl %llu: nie utworzono %s\n", (unsigned long long)cycles, k.id);
+				printf("[ERROR] cycle %llu: failed to create %s\n", (unsigned long long)cycles, k.id);
 				g_errors++;
 			} else {
-				if (!getenv("HOLICFX_SOAK_BEZ_DODANIA")) { // diagnostyka: sama instancja, bez renderu
+				if (!getenv("HOLICFX_SOAK_NO_ADD")) { // diagnostics: instance only, no render
 					obs_source_filter_add(churn, f);
 					os_sleep_ms(40);
 					obs_source_filter_remove(churn, f);
@@ -388,18 +388,18 @@ int main(int argc, char **argv)
 			if (cycles % 200 == 0)
 				obs_wait_for_destroy_queue();
 		}
-		// probka co 5 s + watchdog
+		// sample every 5 s + watchdog
 		if (t - last_sample >= 5.0) {
 			last_sample = t;
 			sample_t sm{t, vram_mb(), private_mb(), g_gfx_frames.load(), cycles};
 			samples.push_back(sm);
 			fprintf(g_csv, "%.0f;%llu;%llu;%.1f;%.1f;%d\n", t, (unsigned long long)sm.frames, (unsigned long long)cycles, sm.mem, sm.vram, g_errors.load());
 			fflush(g_csv);
-			printf("t=%4.0fs klatki=%llu cykle=%llu pamiec=%.1f MB vram=%.1f MB bledy=%d\n", t, (unsigned long long)sm.frames, (unsigned long long)cycles, sm.mem, sm.vram,
+			printf("t=%4.0fs frames=%llu cycles=%llu memory=%.1f MB vram=%.1f MB errors=%d\n", t, (unsigned long long)sm.frames, (unsigned long long)cycles, sm.mem, sm.vram,
 			       g_errors.load());
 			fflush(stdout);
 			if (sm.frames == last_frames && t - last_progress >= 5.0) {
-				printf("[BLAD] zawieszenie watku grafiki: licznik klatek stoi od >= 5 s\n");
+				printf("[ERROR] graphics thread hang: frame counter stuck for >= 5 s\n");
 				g_errors++;
 				hung = true;
 				break;
@@ -413,9 +413,9 @@ int main(int argc, char **argv)
 
 	double total_s = os_gettime_ns() / 1e9 - t0;
 	if (churn_end_t >= 0)
-		warm_s = churn_end_t + 30.0; // rozgrzewka: 30 s po zakonczeniu cykli create/destroy
-	// ocena wzrostu: srednia z okna 60 s tuz po rozgrzewce vs srednia z ostatnich 60 s
-	// (pamiec i VRAM maja pilowy przebieg przez kolejke niszczenia, wiec porownanie pojedynczych probek mylilo)
+		warm_s = churn_end_t + 30.0; // warm-up: 30 s after the create/destroy cycles end
+	// growth assessment: average over a 60 s window right after warm-up vs the average over the last 60 s
+	// (memory and VRAM follow a sawtooth pattern because of the destroy queue, so comparing single samples was misleading)
 	auto window_avg = [&](double from, double to, double &mem, double &vr) {
 		double sm = 0, sv = 0;
 		int n = 0;
@@ -440,13 +440,13 @@ int main(int argc, char **argv)
 			dm = (m1 - m0) / m0 * 100.0;
 			dv = v0 > 0 ? (v1 - v0) / v0 * 100.0 : 0;
 			growth_ok = dm < 5.0 && dv < 5.0;
-			printf("Wzrost (srednia %0.f-%0.f s vs ostatnie 60 s): pamiec %.1f -> %.1f MB (%+.2f%%), VRAM %.1f -> %.1f MB (%+.2f%%)\n", warm_s, warm_s + 60.0, m0, m1, dm, v0, v1, dv);
+			printf("Growth (average %0.f-%0.f s vs last 60 s): memory %.1f -> %.1f MB (%+.2f%%), VRAM %.1f -> %.1f MB (%+.2f%%)\n", warm_s, warm_s + 60.0, m0, m1, dm, v0, v1, dv);
 		} else {
-			printf("Za krotki test, zeby ocenic wzrost (potrzeba >= rozgrzewka + 120 s)\n");
+			printf("Test too short to assess growth (needs >= warm-up + 120 s)\n");
 		}
 	}
 
-	// sprzatanie
+	// cleanup
 	obs_remove_main_render_callback(draw_cb, nullptr);
 	os_sleep_ms(300);
 	{
@@ -474,15 +474,15 @@ int main(int argc, char **argv)
 	obs_wait_for_destroy_queue();
 	obs_shutdown();
 
-	// koszt pamieci jednego cyklu create/destroy (obejmuje kompilacje efektow w libobs/sterowniku)
-	double leak_per_cycle = (churn_end_t >= 0 && cycles > 0) ? ((base_mem > 0 ? base_mem : churn_end_mem) - start_mem) / double(cycles) : 0; // po 30 s od konca cykli (kolejka niszczenia oproznioma)
+	// memory cost of one create/destroy cycle (includes effect compilation in libobs/the driver)
+	double leak_per_cycle = (churn_end_t >= 0 && cycles > 0) ? ((base_mem > 0 ? base_mem : churn_end_mem) - start_mem) / double(cycles) : 0; // 30 s after the cycles end (destroy queue drained)
 	bool leak_ok = leak_per_cycle < 1.0;
-	printf("Pamiec na jeden cykl create/destroy: %.3f MB (prog < 1.0 MB), cykli %llu\n", leak_per_cycle, (unsigned long long)cycles);
+	printf("Memory per create/destroy cycle: %.3f MB (threshold < 1.0 MB), cycles %llu\n", leak_per_cycle, (unsigned long long)cycles);
 	bool ok = !hung && g_errors == 0 && cycles >= min_cycles && growth_ok && leak_ok;
-	printf("== Soak %.0f s, cykli %llu (min %llu), klatek GPU %llu, bledy %d, zawieszenie %s, wzrost %s => %s\n", total_s, (unsigned long long)cycles,
-	       (unsigned long long)min_cycles, (unsigned long long)g_gfx_frames.load(), g_errors.load(), hung ? "TAK" : "nie", growth_ok ? "ok (<5%)" : "ZA DUZY / brak oceny",
+	printf("== Soak %.0f s, cycles %llu (min %llu), GPU frames %llu, errors %d, hang %s, growth %s => %s\n", total_s, (unsigned long long)cycles,
+	       (unsigned long long)min_cycles, (unsigned long long)g_gfx_frames.load(), g_errors.load(), hung ? "YES" : "no", growth_ok ? "ok (<5%)" : "TOO HIGH / not assessed",
 	       ok ? "PASS" : "FAIL");
-	fprintf(g_csv, "# wynik=%s;cykle=%llu;bledy=%d;wzrost_pamiec_proc=%.2f;wzrost_vram_proc=%.2f\n", ok ? "PASS" : "FAIL", (unsigned long long)cycles, g_errors.load(), dm, dv);
+	fprintf(g_csv, "# result=%s;cycles=%llu;errors=%d;memory_growth_pct=%.2f;vram_growth_pct=%.2f\n", ok ? "PASS" : "FAIL", (unsigned long long)cycles, g_errors.load(), dm, dv);
 	fclose(g_csv);
 	return ok ? 0 : 1;
 }

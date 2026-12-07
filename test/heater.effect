@@ -1,6 +1,6 @@
-// HolicFX - "grzalka" do pomiarow: stala praca GPU poza mierzonym fragmentem,
-// zeby karta nie schodzila w stany oszczedzania (P5/P8) przy lekkich filtrach.
-// Ile razy rysowac na klatke, dobiera pomiar-e1.cpp (cel: ok. 8 ms GPU na klatke).
+// HolicFX - benchmark "heater": constant GPU work outside the timed region,
+// so the card does not drop into power-saving states (P5/P8) with light filters.
+// benchmark.cpp picks how many times to draw it per frame (target: about 8 ms of GPU time per frame).
 
 uniform float4x4 ViewProj<
 	bool automatic = true;

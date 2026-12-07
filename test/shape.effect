@@ -1,6 +1,6 @@
-// HolicFX - ksztalt testowy do pomiarow E1.
-// Kolo (srodek 960x540, promien 300 px) i prostokat (200..700 x 700..950 px)
-// z kolorowa szachownica 32 px na przezroczystym tle 1920x1080.
+// HolicFX - test shape for the benchmark and the verification tests.
+// A circle (center 960x540, radius 300 px) and a rectangle (200..700 x 700..950 px)
+// with a colored 32 px checkerboard on a transparent 1920x1080 background.
 
 uniform float4x4 ViewProj<
 	bool automatic = true;

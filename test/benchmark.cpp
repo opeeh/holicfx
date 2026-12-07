@@ -1,22 +1,22 @@
-// HolicFX - pomiary Blur i SDF (E1, wersja 2: stabilne zegary GPU).
+// HolicFX - Blur and SDF benchmark (E1, version 2: stable GPU clocks).
 //
-// Startuje libobs (D3D11, 1920x1080, 60 FPS). Tworzy R par zrodel Shader z tym samym
-// ksztaltem (test/ksztalt.effect): "gole" i "z-filtrem"; kazde zrodlo "z-filtrem" ma
-// WLASNA instancje filtra (filtry StreamFX zapamietuja wynik w obrebie klatki, wiec
-// wielokrotny render jednej instancji nic by nie mierzyl). Co klatke, w callbacku renderu
-// glownego (watek grafiki, po video_tick):
-//   1. "grzalka" (test/grzalka.effect) poza pomiarem - stala praca ok. 8 ms GPU, dobierana
-//      automatycznie, zeby karta stala na pelnych zegarach takze przy lekkich filtrach;
-//   2. R zrodel gołych w jednym timerze GPU, R zrodel z filtrem w drugim.
-// Koszt jednej instancji filtra = mediana((z-filtrem - gole) / R) z SAMPLES klatek.
-// Zegary: NVML (nvml.dll ze sterownika NVIDIA, jesli jest) probkowane w trakcie pomiaru;
-// kolumna "ok" = mediana zegara SM >= 80% maks. zegara karty.
-// VRAM: DXGI QueryVideoMemoryInfo (zuzycie procesu) przed filtrami i po rozgrzewce, / R.
-// Zbieznosc SDF: po dodaniu filtra odczytuje wiersz y=540 i liczy zasieg glow za
-// krawedzia kola (x=1260) w kolejnych klatkach.
+// Starts libobs (D3D11, 1920x1080, 60 FPS). Creates R pairs of Shader sources with the same
+// shape (test/shape.effect): "bare" and "filtered"; each "filtered" source has its OWN
+// filter instance (StreamFX filters cache their result within a frame, so rendering a
+// single instance several times would measure nothing). Every frame, in the main render
+// callback (graphics thread, after video_tick):
+//   1. "heater" (test/heater.effect), outside the measurement - a constant ~8 ms of GPU work,
+//      tuned automatically so the card stays at full clocks even with light filters;
+//   2. R bare sources in one GPU timer, R filtered sources in a second one.
+// Cost of one filter instance = median((filtered - bare) / R) over SAMPLES frames.
+// Clocks: NVML (nvml.dll from the NVIDIA driver, if present) sampled during the measurement;
+// the "ok" column = median SM clock >= 80% of the card's max clock.
+// VRAM: DXGI QueryVideoMemoryInfo (process usage) before the filters and after warm-up, / R.
+// SDF convergence: after the filter is added, reads row y=540 and measures how far the glow
+// extends past the circle edge (x=1260) over successive frames.
 //
-// Uzycie: holicfx-pomiar <holicfx.dll> <dane holicfx> <libobs/data/> <ksztalt.effect> <wynik.csv> [R=4]
-// grzalka.effect musi lezec obok ksztalt.effect. HOLICFX_GRZALKA_MS=0 wylacza grzalke.
+// Usage: holicfx-benchmark <holicfx.dll> <holicfx data> <libobs/data/> <shape.effect> <result.csv> [R=4]
+// heater.effect must sit next to shape.effect. HOLICFX_HEATER_MS=0 disables the heater.
 
 #include <obs.h>
 #include <obs-module.h>
@@ -48,7 +48,7 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	if (lvl <= LOG_ERROR)
 		g_errors++;
-	printf("[%s] %s\n", lvl <= LOG_ERROR ? "BLAD" : "UWAGA", buf);
+	printf("[%s] %s\n", lvl <= LOG_ERROR ? "ERROR" : "WARNING", buf);
 	fflush(stdout);
 }
 
@@ -110,7 +110,7 @@ static int nv_util()
 	return (g_nv.dev && g_nv.util && g_nv.util(g_nv.dev, &u) == 0) ? int(u.gpu) : -1;
 }
 
-// --- stan wspoldzielony z watkiem grafiki ---
+// --- state shared with the graphics thread ---
 struct pending_t {
 	gs_timer_range_t *range;
 	gs_timer_t *heat;
@@ -123,17 +123,17 @@ static int R = 4;
 static std::mutex g_mtx;
 static std::vector<obs_source_t *> g_bare, g_filt;
 static std::atomic<bool> g_ready{false};
-static std::atomic<int> g_cfg{-1};          // -1 = nie mierz
-static std::atomic<bool> g_converge{false}; // tryb zbieznosci SDF
+static std::atomic<int> g_cfg{-1};          // -1 = do not measure
+static std::atomic<bool> g_converge{false}; // SDF convergence mode
 static std::atomic<int> g_frame_in_cfg{0};
-static std::vector<double> g_diff_ms;    // (z-filtrem - gole) / R per klatka
-static std::vector<double> g_bare_ms;    // gole / R per klatka
-static std::vector<int> g_glow_extent;   // zasieg glow per klatka (tryb zbieznosci)
+static std::vector<double> g_diff_ms;    // (filtered - bare) / R per frame
+static std::vector<double> g_bare_ms;    // bare / R per frame
+static std::vector<int> g_glow_extent;   // glow extent per frame (convergence mode)
 static std::deque<pending_t> g_pending;
 static gs_texrender_t *g_tr_bare = nullptr, *g_tr_filt = nullptr, *g_tr_heat = nullptr;
 static gs_stagesurf_t *g_stage = nullptr;
 
-// grzalka
+// heater
 static std::string g_heat_path;
 static gs_effect_t *g_heat_fx = nullptr;
 static double g_heat_target_ms = 8.0;
@@ -184,7 +184,7 @@ static void collect_ready()
 		bool ok = gs_timer_get_data(p.bare, &tb) && gs_timer_get_data(p.filt, &tf);
 		if (!disjoint && freq > 0) {
 			if (okh && g_heat_fx && g_heat_target_ms > 0) {
-				// Dobieranie liczby rysowan grzalki do celu w ms.
+				// Tune the number of heater draws to hit the target in ms.
 				double ms = double(th) * 1000.0 / double(freq);
 				g_heat_ms = ms;
 				int n = g_heat_n.load();
@@ -221,7 +221,7 @@ static void draw_cb(void *, uint32_t, uint32_t)
 			char *err = nullptr;
 			g_heat_fx = gs_effect_create_from_file(g_heat_path.c_str(), &err);
 			if (!g_heat_fx)
-				printf("[UWAGA] grzalka nie wczytana (%s): %s\n", g_heat_path.c_str(), err ? err : "?");
+				printf("[WARNING] heater not loaded (%s): %s\n", g_heat_path.c_str(), err ? err : "?");
 			bfree(err);
 		}
 	}
@@ -261,7 +261,7 @@ static void draw_cb(void *, uint32_t, uint32_t)
 			const uint8_t *row = data + size_t(540) * linesize;
 			extent = 0;
 			for (uint32_t x = 1261; x < W; x++) {
-				if (row[x * 4 + 3] > 5) // alfa > ~2%
+				if (row[x * 4 + 3] > 5) // alpha > ~2%
 					extent = int(x - 1260);
 				else
 					break;
@@ -275,7 +275,7 @@ static void draw_cb(void *, uint32_t, uint32_t)
 		g_frame_in_cfg++;
 }
 
-// --- VRAM przez DXGI ---
+// --- VRAM via DXGI ---
 static IDXGIAdapter3 *g_adapter3 = nullptr;
 static char g_adapter_name[128] = "";
 
@@ -311,11 +311,11 @@ static double vram_mb()
 	return double(info.CurrentUsage) / (1024.0 * 1024.0);
 }
 
-// --- konfiguracje ---
+// --- configurations ---
 struct cfg_t {
 	std::string name;
 	std::string filter_id;
-	std::string json; // ustawienia filtra
+	std::string json; // filter settings
 	bool converge = false;
 };
 
@@ -352,21 +352,21 @@ static bool wait_frames(int n, int timeout_ms)
 int main(int argc, char **argv)
 {
 	if (argc < 6) {
-		printf("uzycie: holicfx-pomiar <holicfx.dll> <dane holicfx> <libobs/data/> <ksztalt.effect> <wynik.csv> [R=4]\n");
+		printf("usage: holicfx-benchmark <holicfx.dll> <holicfx data> <libobs/data/> <shape.effect> <result.csv> [R=4]\n");
 		return 2;
 	}
 	if (argc >= 7)
 		R = std::clamp(atoi(argv[6]), 1, 32);
-	if (const char *e = getenv("HOLICFX_GRZALKA_MS"))
+	if (const char *e = getenv("HOLICFX_HEATER_MS"))
 		g_heat_target_ms = atof(e);
 	{
 		std::string shape = argv[4];
 		size_t cut = shape.find_last_of("/\\");
-		g_heat_path = (cut == std::string::npos ? std::string() : shape.substr(0, cut + 1)) + "grzalka.effect";
+		g_heat_path = (cut == std::string::npos ? std::string() : shape.substr(0, cut + 1)) + "heater.effect";
 	}
 	init_nvml();
 
-	// Obce obciazenie karty, zanim sami cokolwiek uruchomimy.
+	// Foreign GPU load, measured before we start anything ourselves.
 	int bg_util = -1;
 	if (g_nv.dev) {
 		std::vector<double> u;
@@ -406,7 +406,7 @@ int main(int argc, char **argv)
 		return 5;
 	init_dxgi();
 
-	// Zrodla z ksztaltem.
+	// Sources with the shape.
 	auto make_shape = [&](const std::string &name) {
 		obs_data_t *s = obs_data_create();
 		obs_data_set_string(s, "Shader.Shader.File", argv[4]);
@@ -420,51 +420,51 @@ int main(int argc, char **argv)
 		return src;
 	};
 	for (int i = 0; i < R; i++) {
-		g_bare.push_back(make_shape("gole-" + std::to_string(i)));
-		g_filt.push_back(make_shape("z-filtrem-" + std::to_string(i)));
+		g_bare.push_back(make_shape("bare-" + std::to_string(i)));
+		g_filt.push_back(make_shape("filtered-" + std::to_string(i)));
 	}
 	obs_add_main_render_callback(draw_cb, nullptr);
 	g_ready = true;
-	os_sleep_ms(3000); // grzalka dobiera obciazenie, karta wchodzi na zegary
+	os_sleep_ms(3000); // the heater tunes the load, the card ramps up to full clocks
 
-	printf("Karta: %s | NVML: %s, maks. zegar SM %u MHz | obce obciazenie przed startem: %d%%\n", g_adapter_name,
-	       g_nv.dev ? g_nv.name : "brak", g_nv.max_sm, bg_util);
-	printf("Instancji filtra na pomiar (R): %d | grzalka: cel %.1f ms, %d rysowan, teraz %.2f ms\n", R,
+	printf("Card: %s | NVML: %s, max SM clock %u MHz | foreign load before start: %d%%\n", g_adapter_name,
+	       g_nv.dev ? g_nv.name : "none", g_nv.max_sm, bg_util);
+	printf("Filter instances per measurement (R): %d | heater: target %.1f ms, %d draws, now %.2f ms\n", R,
 	       g_heat_target_ms, g_heat_n.load(), g_heat_ms.load());
-	printf("Rozmiar ksztaltu: %ux%u\n", obs_source_get_width(g_bare[0]), obs_source_get_height(g_bare[0]));
+	printf("Shape size: %ux%u\n", obs_source_get_width(g_bare[0]), obs_source_get_height(g_bare[0]));
 
 	std::vector<cfg_t> cfgs;
-	// Blur: typy x rozmiary (obszar). Max dla box/gaussian = 64 px w tym kodzie.
+	// Blur: types x sizes (area). Max for box/gaussian = 64 px in this code.
 	for (const char *t : {"box", "box_linear", "gaussian", "gaussian_linear"})
 		for (int sz : {4, 16, 32, 64})
 			cfgs.push_back({std::string("blur ") + t + " " + std::to_string(sz) + "px", "streamfx-filter-blur",
 					std::string("{\"Filter.Blur.Type\":\"") + t +
 						"\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" + std::to_string(sz) + "}"});
 	for (int lv : {1, 4, 8, 16})
-		cfgs.push_back({"blur dual_filtering " + std::to_string(lv) + " poz.", "streamfx-filter-blur",
+		cfgs.push_back({"blur dual_filtering " + std::to_string(lv) + " lvl", "streamfx-filter-blur",
 				"{\"Filter.Blur.Type\":\"dual_filtering\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" +
 					std::to_string(lv) + "}"});
-	// SDF: glow zewnetrzny, obrys, cien zewnetrzny, wszystko naraz. Max w UI = 16.
+	// SDF: outer glow, outline, outer shadow, all at once. Max in the UI = 16.
 	for (int w : {4, 16}) {
 		std::string ws = std::to_string(w);
-		cfgs.push_back({"sdf glow zewn. " + ws + "px", "streamfx-filter-sdf-effects",
+		cfgs.push_back({"sdf outer glow " + ws + "px", "streamfx-filter-sdf-effects",
 				"{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":" + ws +
 					",\"Filter.SDFEffects.Glow.Outer.Sharpness\":0}"});
-		cfgs.push_back({"sdf obrys " + ws + "px", "streamfx-filter-sdf-effects",
+		cfgs.push_back({"sdf outline " + ws + "px", "streamfx-filter-sdf-effects",
 				"{\"Filter.SDFEffects.Outline\":true,\"Filter.SDFEffects.Outline.Width\":" + ws +
 					",\"Filter.SDFEffects.Outline.Color\":4294967295}"});
-		cfgs.push_back({"sdf cien zewn. " + ws + "px", "streamfx-filter-sdf-effects",
+		cfgs.push_back({"sdf outer shadow " + ws + "px", "streamfx-filter-sdf-effects",
 				"{\"Filter.SDFEffects.Shadow.Outer\":true,\"Filter.SDFEffects.Shadow.Outer.Range.Maximum\":" + ws +
 					",\"Filter.SDFEffects.Shadow.Outer.Color\":4278190080}"});
 	}
-	cfgs.push_back({"sdf glow+obrys+cien 16px", "streamfx-filter-sdf-effects",
+	cfgs.push_back({"sdf glow+outline+shadow 16px", "streamfx-filter-sdf-effects",
 			"{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,"
 			"\"Filter.SDFEffects.Glow.Outer.Sharpness\":0,\"Filter.SDFEffects.Outline\":true,"
 			"\"Filter.SDFEffects.Outline.Width\":16,\"Filter.SDFEffects.Outline.Color\":4294967295,"
 			"\"Filter.SDFEffects.Shadow.Outer\":true,\"Filter.SDFEffects.Shadow.Outer.Range.Maximum\":16,"
 			"\"Filter.SDFEffects.Shadow.Outer.Color\":4278190080}"});
-	// Zbieznosc pola SDF dla glow 16 px.
-	cfgs.push_back({"ZBIEZNOSC sdf glow zewn. 16px", "streamfx-filter-sdf-effects",
+	// SDF field convergence for a 16 px glow.
+	cfgs.push_back({"CONVERGENCE sdf outer glow 16px", "streamfx-filter-sdf-effects",
 			"{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,"
 			"\"Filter.SDFEffects.Glow.Outer.Sharpness\":0}",
 			true});
@@ -472,19 +472,19 @@ int main(int argc, char **argv)
 	FILE *csv = fopen(argv[5], "w");
 	if (!csv)
 		return 6;
-	fprintf(csv, "# karta=%s;nvml=%s;maks_zegar_sm_mhz=%u;obce_obciazenie_proc=%d;instancji_R=%d;grzalka_cel_ms=%.1f\n",
-		g_adapter_name, g_nv.dev ? g_nv.name : "brak", g_nv.max_sm, bg_util, R, g_heat_target_ms);
-	fprintf(csv, "konfiguracja;mediana_ms;p95_ms;gole_mediana_ms;probki;vram_na_instancje_mb;zegar_mediana_mhz;"
-		     "zegar_min_mhz;pstate_najgorszy;grzalka_rysowan;grzalka_ms;ok\n");
-	printf("\n%-30s %9s %8s %8s %7s %6s %7s %4s %3s\n", "konfiguracja", "koszt ms", "p95 ms", "VRAM MB", "MHz", "minMHz",
-	       "probki", "P", "ok");
+	fprintf(csv, "# card=%s;nvml=%s;max_sm_clock_mhz=%u;foreign_load_pct=%d;instances_R=%d;heater_target_ms=%.1f\n",
+		g_adapter_name, g_nv.dev ? g_nv.name : "none", g_nv.max_sm, bg_util, R, g_heat_target_ms);
+	fprintf(csv, "configuration;median_ms;p95_ms;bare_median_ms;samples;vram_per_instance_mb;clock_median_mhz;"
+		     "clock_min_mhz;pstate_worst;heater_draws;heater_ms;ok\n");
+	printf("\n%-30s %9s %8s %8s %7s %6s %7s %4s %3s\n", "configuration", "cost ms", "p95 ms", "VRAM MB", "MHz", "minMHz",
+	       "samples", "P", "ok");
 
 	const int WARMUP = 30, SAMPLES = 300;
 	int bad = 0;
 	for (size_t i = 0; i < cfgs.size(); i++) {
 		cfg_t &c = cfgs[i];
 		g_cfg = -1;
-		os_sleep_ms(300); // daj zwolnic zasoby poprzedniego filtra
+		os_sleep_ms(300); // let the previous filter release its resources
 		double vram_before = vram_mb();
 
 		std::vector<obs_source_t *> flts;
@@ -496,7 +496,7 @@ int main(int argc, char **argv)
 				flts.push_back(flt);
 		}
 		if (int(flts.size()) != R) {
-			printf("[BLAD] nie utworzono %s\n", c.name.c_str());
+			printf("[ERROR] failed to create %s\n", c.name.c_str());
 			g_errors++;
 			for (obs_source_t *f : flts)
 				obs_source_release(f);
@@ -516,11 +516,11 @@ int main(int argc, char **argv)
 		if (c.converge) {
 			wait_frames(40, 10000);
 			std::lock_guard<std::mutex> lk(g_mtx);
-			printf("\nZbieznosc pola SDF (glow 16 px), zasieg glow za krawedzia kola w kolejnych klatkach:\n  ");
-			fprintf(csv, "\nzbieznosc_sdf_glow16;klatka;zasieg_px\n");
+			printf("\nSDF field convergence (16 px glow), glow extent past the circle edge over successive frames:\n  ");
+			fprintf(csv, "\nsdf_glow16_convergence;frame;extent_px\n");
 			for (size_t f = 0; f < g_glow_extent.size(); f++) {
 				printf("%d ", g_glow_extent[f]);
-				fprintf(csv, "zbieznosc_sdf_glow16;%zu;%d\n", f + 1, g_glow_extent[f]);
+				fprintf(csv, "sdf_glow16_convergence;%zu;%d\n", f + 1, g_glow_extent[f]);
 			}
 			printf("\n");
 		} else {
@@ -563,9 +563,9 @@ int main(int argc, char **argv)
 				bad++;
 			double vram = (vram_after - vram_before) / R;
 			printf("%-30s %9.3f %8.3f %8.1f %7.0f %6.0f %7zu %4d %3s\n", c.name.c_str(), med, p95, vram, clk, clk_min,
-			       diff.size(), worst_p, ok ? "tak" : "NIE");
+			       diff.size(), worst_p, ok ? "yes" : "NO");
 			fprintf(csv, "%s;%.4f;%.4f;%.4f;%zu;%.1f;%.0f;%.0f;%d;%d;%.2f;%s\n", c.name.c_str(), med, p95, median(b),
-				diff.size(), vram, clk, clk_min, worst_p, g_heat_n.load(), g_heat_ms.load(), ok ? "tak" : "NIE");
+				diff.size(), vram, clk, clk_min, worst_p, g_heat_n.load(), g_heat_ms.load(), ok ? "yes" : "NO");
 		}
 		fflush(csv);
 
@@ -610,7 +610,7 @@ int main(int argc, char **argv)
 		}
 	obs_wait_for_destroy_queue();
 	obs_shutdown();
-	printf("\nPomiary z karta ponizej 80%% maks. zegara: %d\n", bad);
-	printf("Koniec. Bledy w logu: %d\n", g_errors);
+	printf("\nMeasurements with the card below 80%% of max clock: %d\n", bad);
+	printf("Done. Log errors: %d\n", g_errors);
 	return g_errors == 0 ? 0 : 1;
 }

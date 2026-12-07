@@ -1,16 +1,16 @@
 # HolicFX - a StreamFX fork (GPLv2 or later) reduced to the video filters, built for OBS 33.
-# Original StreamFX CMake file: CMakeLists.streamfx-oryginal.txt
+# Original StreamFX CMake file: CMakeLists.streamfx-original.txt
 cmake_minimum_required(VERSION 3.26)
 project(HolicFX VERSION 0.9.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(OBS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third-party/obs-studio" CACHE PATH "Zrodla OBS Studio")
-set(OBS_BUILD_DIR "${OBS_SOURCE_DIR}/build_x64" CACHE PATH "Build libobs")
+set(OBS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third-party/obs-studio" CACHE PATH "OBS Studio source")
+set(OBS_BUILD_DIR "${OBS_SOURCE_DIR}/build_x64" CACHE PATH "libobs build folder")
 set(HOLICFX_COMPONENTS blur color-grade dynamic-mask mirror sdf-effects shader transform)
 
-# --- libobs (zbudowany z OBS_SOURCE_DIR) ---
+# --- libobs (built from OBS_SOURCE_DIR) ---
 add_library(OBS::libobs SHARED IMPORTED)
 set_target_properties(OBS::libobs PROPERTIES
 	IMPORTED_IMPLIB "${OBS_BUILD_DIR}/libobs/RelWithDebInfo/obs.lib"
@@ -18,7 +18,7 @@ set_target_properties(OBS::libobs PROPERTIES
 	INTERFACE_INCLUDE_DIRECTORIES "${OBS_SOURCE_DIR}/libobs;${OBS_BUILD_DIR}/config"
 )
 
-# --- naglowki generowane ---
+# --- generated headers ---
 set(D_PLATFORM_OS "windows")
 set(D_PLATFORM_WINDOWS 1)
 set(D_PLATFORM_INSTR "x86")
@@ -29,14 +29,14 @@ set(PROJECT_VERSION_TWEAK 0)
 set(_VERSION_PRERELEASE "")
 set(_VERSION_BUILD "0")
 set(_VERSION_THIN "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}")
-set(PROJECT_AUTHORS "Holic (fork StreamFX autorstwa Xaymar)")
+set(PROJECT_AUTHORS "opeeh (based on StreamFX by Xaymar)")
 set(PROJECT_TITLE "HolicFX")
-set(PROJECT_DESCRIPTION "Filtry wideo dla OBS Studio (fork StreamFX).")
+set(PROJECT_DESCRIPTION "Video filters for OBS Studio (a StreamFX fork).")
 configure_file(templates/config.hpp.in "${PROJECT_BINARY_DIR}/generated/config.hpp")
 configure_file(templates/version.hpp.in "${PROJECT_BINARY_DIR}/generated/version.hpp")
 configure_file(templates/module.cpp.in "${PROJECT_BINARY_DIR}/generated/module.cpp")
 
-# --- zrodla ---
+# --- sources ---
 file(GLOB_RECURSE HOLICFX_CORE CONFIGURE_DEPENDS
 	"source/*.cpp" "source/*.hpp")
 list(FILTER HOLICFX_CORE EXCLUDE REGEX "/source/ui/")
@@ -75,7 +75,7 @@ target_compile_definitions(holicfx PRIVATE
 )
 target_compile_options(holicfx PRIVATE /utf-8 /MP /W3)
 
-# --- paczka do wgrania: dist/obs-plugins/64bit + dist/data/obs-plugins/holicfx ---
+# --- install layout: dist/obs-plugins/64bit + dist/data/obs-plugins/holicfx ---
 set(HOLICFX_DIST "${PROJECT_BINARY_DIR}/dist")
 add_custom_command(TARGET holicfx POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E make_directory "${HOLICFX_DIST}/obs-plugins/64bit"
@@ -83,24 +83,24 @@ add_custom_command(TARGET holicfx POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/data" "${HOLICFX_DIST}/data/obs-plugins/holicfx"
 )
 
-# --- test ladowania bez okna (test/test-ladowania.cpp) ---
-add_executable(holicfx-test test/test-ladowania.cpp)
+# --- headless load test (test/load-test.cpp) ---
+add_executable(holicfx-test test/load-test.cpp)
 target_link_libraries(holicfx-test PRIVATE OBS::libobs)
 target_compile_definitions(holicfx-test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 
-# --- pomiary E1 (test/pomiar-e1.cpp) ---
-add_executable(holicfx-pomiar test/pomiar-e1.cpp)
-target_link_libraries(holicfx-pomiar PRIVATE OBS::libobs dxgi d3d11)
-target_compile_definitions(holicfx-pomiar PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
-target_compile_options(holicfx-pomiar PRIVATE /utf-8)
+# --- GPU cost benchmark (test/benchmark.cpp) ---
+add_executable(holicfx-benchmark test/benchmark.cpp)
+target_link_libraries(holicfx-benchmark PRIVATE OBS::libobs dxgi d3d11)
+target_compile_definitions(holicfx-benchmark PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
+target_compile_options(holicfx-benchmark PRIVATE /utf-8)
 
-# --- weryfikacja poprawnosci filtrow (test/weryfikacja-filtrow.cpp) ---
-add_executable(holicfx-weryfikacja test/weryfikacja-filtrow.cpp)
-target_link_libraries(holicfx-weryfikacja PRIVATE OBS::libobs)
-target_compile_definitions(holicfx-weryfikacja PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
-target_compile_options(holicfx-weryfikacja PRIVATE /utf-8)
+# --- filter output verification (test/verify-filters.cpp) ---
+add_executable(holicfx-verify test/verify-filters.cpp)
+target_link_libraries(holicfx-verify PRIVATE OBS::libobs)
+target_compile_definitions(holicfx-verify PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
+target_compile_options(holicfx-verify PRIVATE /utf-8)
 
-# --- soak: stabilnosc dlugotrwala (test/soak.cpp) ---
+# --- long-running stability soak (test/soak.cpp) ---
 add_executable(holicfx-soak test/soak.cpp)
 target_link_libraries(holicfx-soak PRIVATE OBS::libobs dxgi d3d11)
 target_compile_definitions(holicfx-soak PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
