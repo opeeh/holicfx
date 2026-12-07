@@ -253,6 +253,27 @@ static double interior_gradient(const frame_t &f)
 	return sum / double(n);
 }
 
+// Sum of alpha past the right edge of the circle on row 540 (grows smoothly with the blur size).
+static double outward_alpha(const frame_t &f)
+{
+	double s = 0;
+	for (int x = 1261; x < W; x++)
+		s += alpha(f, x, 540);
+	return s;
+}
+
+// Width of the edge transition on column 960 above the circle (top edge at y=240).
+static int edge_width_vertical(const frame_t &f)
+{
+	int n = 0;
+	for (int y = 0; y < 540; y++) {
+		int a = alpha(f, 960, y);
+		if (a >= 10 && a <= 245)
+			n++;
+	}
+	return n;
+}
+
 static double alpha_sum(const frame_t &f)
 {
 	double s = 0;
@@ -473,6 +494,48 @@ int main(int argc, char **argv)
 			check("blur", "dual_filtering 4 levels: wider edge, smaller gradient", ew >= 6 && interior_gradient(f) < 0.8 * ref_grad,
 			      "edge width %d, gradient %.3f", ew, interior_gradient(f));
 		}
+		// 0.10: continuous size, 0 = no blur, sizes up to 256 (downscaled passes), directional
+		for (const char *t : {"box", "gaussian", "gaussian_linear"}) {
+			double o[3] = {-1, -1, -1};
+			const char *sz[3] = {"12", "12.5", "13"};
+			for (int i = 0; i < 3; i++) {
+				std::string js = std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" + sz[i] + "}";
+				o[i] = render_with_filter("streamfx-filter-blur", js, f) ? outward_alpha(f) : -1;
+			}
+			check("blur", std::string(t) + ": fractional size 12.5 lies between 12 and 13", o[0] >= 0 && o[0] < o[1] && o[1] < o[2],
+			      "alpha past the edge 12:%.0f 12.5:%.0f 13:%.0f", o[0], o[1], o[2]);
+		}
+		for (const char *t : {"box", "gaussian"}) {
+			std::string js = std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":0}";
+			if (render_with_filter("streamfx-filter-blur", js, f)) {
+				long over = 0;
+				double md = max_diff(ref, f, &over, 1);
+				check("blur", std::string(t) + " size 0: same as the unfiltered image", md <= 1, "max diff %.0f, pixels over 1: %ld", md, over);
+			}
+		}
+		for (const char *t : {"box", "box_linear", "gaussian", "gaussian_linear"}) {
+			int ew[3] = {-1, -1, -1};
+			double as[3] = {0, 0, 0};
+			const char *sz[3] = {"32", "128", "256"};
+			for (int i = 0; i < 3; i++) {
+				std::string js = std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" + sz[i] + "}";
+				if (render_with_filter("streamfx-filter-blur", js, f)) {
+					ew[i] = edge_width(f);
+					as[i] = alpha_sum(f) / ref_alpha;
+				}
+			}
+			check("blur", std::string(t) + ": 128 and 256 px render, blur grows 32<128<=256", ew[0] > 0 && ew[0] < ew[1] && ew[1] <= ew[2],
+			      "edge width 32:%d 128:%d 256:%d", ew[0], ew[1], ew[2]);
+			check("blur", std::string(t) + " 128 px: preserves alpha sum +-3%", as[1] > 0.97 && as[1] < 1.03, "ratio %.4f (256 px: %.4f)", as[1], as[2]);
+		}
+		for (const char *t : {"box", "gaussian"}) {
+			std::string js = std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"directional\",\"Filter.Blur.Angle\":0,\"Filter.Blur.Size\":64}";
+			if (render_with_filter("streamfx-filter-blur", js, f)) {
+				int eh = edge_width(f), ev = edge_width_vertical(f);
+				// the top of the circle is curved, so an X blur softens it a little in Y too; an area blur would make both wide
+				check("blur", std::string(t) + " directional 64 px, angle 0: blurs mostly along X", eh >= 20 && ev * 4 < eh, "edge width X %d, Y %d", eh, ev);
+			}
+		}
 	}
 
 	// --- SDF EFFECTS ---
@@ -499,6 +562,23 @@ int main(int argc, char **argv)
 			const uint8_t *p = f.at(1264, 540);
 			check("sdf-effects", "outline: white, outward ~width/2 = 8 px (6..10)", ext >= 6 && ext <= 10 && p[0] > 240 && p[1] > 240 && p[2] > 240,
 			      "extent(alpha>200)=%d, RGBA at midpoint=%d,%d,%d,%d", ext, p[0], p[1], p[2], p[3]);
+		}
+		// 0.10: wide effects are complete on the first frames (Jump Flooding, no convergence over time)
+		for (int width : {64, 256}) {
+			std::string js = "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":" + std::to_string(width) +
+					 ",\"Filter.SDFEffects.Glow.Outer.Sharpness\":0,\"Filter.SDFEffects.Glow.Outer.Color\":4278190335,\"Filter.SDFEffects.Glow.Outer.Alpha\":100}";
+			frame_t early;
+			if (render_with_filter("streamfx-filter-sdf-effects", js, f, &early)) {
+				int ext = extent_beyond(f, 5), ext_early = extent_beyond(early, 5);
+				check("sdf-effects", "glow " + std::to_string(width) + " px: extent ~ width (-25%..+10%), same 30 frames earlier",
+				      ext >= width * 3 / 4 && ext <= width + width / 10 && ext == ext_early, "extent %d px, 30 frames earlier %d px", ext, ext_early);
+			}
+		}
+		if (render_with_filter("streamfx-filter-sdf-effects",
+				       "{\"Filter.SDFEffects.Outline\":true,\"Filter.SDFEffects.Outline.Width\":64,\"Filter.SDFEffects.Outline.Color\":4294967295}", f)) {
+			int ext = extent_beyond(f, 200);
+			// sharpness 50% (default): alpha > 200 up to |dist| < 0.61 * width, 39 px
+			check("sdf-effects", "outline 64 px: alpha>200 outward ~0.6 x width (32..42)", ext >= 32 && ext <= 42, "extent(alpha>200)=%d", ext);
 		}
 		// black outer shadow
 		if (render_with_filter("streamfx-filter-sdf-effects",

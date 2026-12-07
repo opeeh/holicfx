@@ -434,18 +434,25 @@ int main(int argc, char **argv)
 	printf("Shape size: %ux%u\n", obs_source_get_width(g_bare[0]), obs_source_get_height(g_bare[0]));
 
 	std::vector<cfg_t> cfgs;
-	// Blur: types x sizes (area). Max for box/gaussian = 64 px in this code.
+	// Blur: types x sizes (area). Up to 0.9.0 the size was clamped (box 128 px, gaussian 64 px) and
+	// truncated to whole pixels; since 0.10 it is continuous from 0 to 256 px.
 	for (const char *t : {"box", "box_linear", "gaussian", "gaussian_linear"})
-		for (int sz : {4, 16, 32, 64})
-			cfgs.push_back({std::string("blur ") + t + " " + std::to_string(sz) + "px", "streamfx-filter-blur",
+		for (const char *sz : {"4", "12.5", "16", "32", "64", "128", "256"})
+			cfgs.push_back({std::string("blur ") + t + " " + sz + "px", "streamfx-filter-blur",
 					std::string("{\"Filter.Blur.Type\":\"") + t +
-						"\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" + std::to_string(sz) + "}"});
+						"\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" + sz + "}"});
+	for (const char *t : {"box", "gaussian"})
+		for (const char *sz : {"16", "64"})
+			cfgs.push_back({std::string("blur ") + t + " directional " + sz + "px", "streamfx-filter-blur",
+					std::string("{\"Filter.Blur.Type\":\"") + t +
+						"\",\"Filter.Blur.SubType\":\"directional\",\"Filter.Blur.Angle\":30,"
+						"\"Filter.Blur.Size\":" + sz + "}"});
 	for (int lv : {1, 4, 8, 16})
 		cfgs.push_back({"blur dual_filtering " + std::to_string(lv) + " lvl", "streamfx-filter-blur",
 				"{\"Filter.Blur.Type\":\"dual_filtering\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" +
 					std::to_string(lv) + "}"});
-	// SDF: outer glow, outline, outer shadow, all at once. Max in the UI = 16.
-	for (int w : {4, 16}) {
+	// SDF: outer glow, outline, outer shadow, all at once. Up to 0.9.0 the UI maximum was 16 px.
+	for (int w : {4, 16, 64, 256}) {
 		std::string ws = std::to_string(w);
 		cfgs.push_back({"sdf outer glow " + ws + "px", "streamfx-filter-sdf-effects",
 				"{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":" + ws +

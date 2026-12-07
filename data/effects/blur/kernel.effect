@@ -1,0 +1,121 @@
+// HolicFX (2026): shared blur kernel for Box, Box Linear, Gaussian and Gaussian Linear.
+//
+// Replaces the per-type kernels of StreamFX, whose sizes were whole pixels and whose weights came
+// from tables of up to 128 entries. The weights are computed here from two numbers, so the size can
+// be any value from 0 up:
+//
+//   weight(i) = gauss(i) * saturate(pRadius - i)
+//   gauss(i)  = exp(-i^2 / (2 * pSigma^2)), or 1 when pSigma is 0 (box)
+//
+// The saturate() term fades the last tap in, so the blur grows smoothly with the size. With whole
+// sizes the result is the same as the old tables: box = radius s (2s+1 taps), Gaussian = sigma s
+// cut off at 2s, Gaussian Linear = its own sigma cut off at s.
+//
+// The 1D technique reads two neighbouring taps with one bilinear sample placed between them,
+// weighted by their sum (the usual "linear sampling" trick), which halves the number of reads.
+
+#include "common.effect"
+
+#define MAX_TAPS 520
+
+uniform float pSigma;
+uniform float pRadius;
+
+float weight_at(float i)
+{
+	float fade = saturate(pRadius - i);
+	if (pSigma > 0.0) {
+		return exp(-(i * i) / (2.0 * pSigma * pSigma)) * fade;
+	}
+	return fade;
+}
+
+//------------------------------------------------------------------------------
+// Technique: Directional / Area (one direction per pass, set by pImageTexel)
+//------------------------------------------------------------------------------
+float4 PSBlur1D(VertexInformation vtx) : TARGET {
+	float2 uvstep = pImageTexel * pStepScale;
+	float4 final  = pImage.Sample(LinearClampSampler, vtx.uv);
+	float  total  = 1.0;
+
+	[loop] for (int n = 1; n < MAX_TAPS; n += 2) {
+		float i = float(n);
+		if (i >= pRadius) {
+			break;
+		}
+		float wa = weight_at(i);
+		float wb = weight_at(i + 1.0);
+		float w  = wa + wb;
+		float2 offset = uvstep * (i + wb / w);
+		final += (pImage.Sample(LinearClampSampler, vtx.uv + offset) + pImage.Sample(LinearClampSampler, vtx.uv - offset)) * w;
+		total += w * 2.0;
+	}
+
+	return final / total;
+}
+
+technique Draw {
+	pass {
+		vertex_shader = VSDefault(vtx);
+		pixel_shader  = PSBlur1D(vtx);
+	}
+}
+
+//------------------------------------------------------------------------------
+// Technique: Rotate (pAngle is the angle of one tap)
+//------------------------------------------------------------------------------
+float4 PSRotate(VertexInformation vtx) : TARGET {
+	float  angstep = pAngle * pStepScale.x;
+	float4 final   = pImage.Sample(LinearClampSampler, vtx.uv);
+	float  total   = 1.0;
+
+	[loop] for (int n = 1; n < MAX_TAPS; n++) {
+		float i = float(n);
+		if (i >= pRadius) {
+			break;
+		}
+		float w = weight_at(i);
+		final += (pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, angstep * i))
+			  + pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, -angstep * i))) * w;
+		total += w * 2.0;
+	}
+
+	return final / total;
+}
+
+technique Rotate {
+	pass {
+		vertex_shader = VSDefault(vtx);
+		pixel_shader  = PSRotate(vtx);
+	}
+}
+
+//------------------------------------------------------------------------------
+// Technique: Zoom
+//------------------------------------------------------------------------------
+float4 PSZoom(VertexInformation vtx) : TARGET {
+	float2 dir   = normalize(vtx.uv - pCenter) * pStepScale * pImageTexel;
+	float  dist  = distance(vtx.uv, pCenter);
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv);
+	float  total = 1.0;
+
+	[loop] for (int n = 1; n < MAX_TAPS; n++) {
+		float i = float(n);
+		if (i >= pRadius) {
+			break;
+		}
+		float  w      = weight_at(i);
+		float2 offset = dir * i * dist;
+		final += (pImage.Sample(LinearClampSampler, vtx.uv + offset) + pImage.Sample(LinearClampSampler, vtx.uv - offset)) * w;
+		total += w * 2.0;
+	}
+
+	return final / total;
+}
+
+technique Zoom {
+	pass {
+		vertex_shader = VSDefault(vtx);
+		pixel_shader  = PSZoom(vtx);
+	}
+}
