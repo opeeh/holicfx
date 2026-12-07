@@ -32,4 +32,4 @@ C:\ProgramData\obs-studio\plugins\holicfx, no admin rights needed), start OBS an
 Portable OBS: copy bin\64bit\holicfx.dll to obs-plugins\64bit\ and data\ to data\obs-plugins\holicfx\.
 Uninstall: close OBS, run odinstaluj.ps1.
 
-HolicFX is a modified fork of StreamFX (GPLv3+), see LICENSE and NOTICE.md.
+HolicFX is a modified fork of StreamFX (GPLv2 or later), see LICENSE and NOTICE.md.

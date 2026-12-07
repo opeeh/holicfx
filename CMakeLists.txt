@@ -1,5 +1,5 @@
-# HolicFX - fork StreamFX (GPLv3+) odchudzony do filtrow wideo, budowany pod OBS 33.
-# Oryginalny CMake StreamFX: CMakeLists.streamfx-oryginal.txt
+# HolicFX - a StreamFX fork (GPLv2 or later) reduced to the video filters, built for OBS 33.
+# Original StreamFX CMake file: CMakeLists.streamfx-oryginal.txt
 cmake_minimum_required(VERSION 3.26)
 project(HolicFX VERSION 1.0.0.0 LANGUAGES C CXX)
 

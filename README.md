@@ -47,7 +47,4 @@ releases.
 
 ## License
 
-GPLv3 or later. See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md) and [AUTHORS.md](AUTHORS.md).
-
-The StreamFX artwork and logo (`media/` in the original, CC BY-NC-SA) are not in the current tree but remain in the inherited
-git history. Rewrite the history before making this repository public.
+GPLv2 or later. See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md) and [AUTHORS.md](AUTHORS.md).
