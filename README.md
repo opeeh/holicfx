@@ -15,7 +15,8 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
   sound input. Ready-made examples are installed with the plugin in `data\examples\shaders`, for example glitch, neon
   glow, picture pulsing to music, pixelate (mosaic), rounded corners, CRT, vignette and swirl.
 - **3D Transform**: rotate and move a source in 3D space.
-- **Source Mirror**: mirrors another source.
+- **Source Mirror**: shows another source again, after all its filters or from a Mirror Point.
+- **Mirror Point** (from 0.9.2): a filter that copies the image from its place in the filter chain, see below.
 - **Dynamic Mask**: masks driven by another source.
 
 ## Examples
@@ -45,6 +46,32 @@ Settings that work well on stream. Add the filter with right-click on the source
 | Neon logo | Image with a transparent background | **Shader**: `neon-glow.effect`, Radius 24, Intensity 180, Flicker 15. |
 | Picture pulsing to music | Camera, logo or overlay | **Shader**: `audio-pulse.effect`, Audio Source: *Desktop Audio*, React to: Bass, Zoom 6%. |
 | Glitch on a scene change | Any source (use as a short filter on a hotkey) | **Shader**: `glitch.effect`, Strength 60, Changes per second 12. |
+
+## Mirror Point
+
+*From version 0.9.2.* Mirror Point is a filter that copies the image from its place in the filter chain of a source. It
+does not flip the image: "mirror" means a copy, as in Source Mirror.
+
+Use it when you need one source twice, once with all its effects and once without some of them. For example a camera
+with a removed background and a color grade, and a second copy without the grade for a small window in the corner.
+
+1. Open the filters of the source and add **Mirror Point** where you want to take the image. Filters above it are
+   applied, filters below it are not.
+2. Give the filter a name you will recognize, for example *Camera before grade*.
+3. Add a **Source Mirror** source, pick the source in **Source**, then the point in **Mirror Point**.
+
+Without a point Source Mirror shows the image after all filters, as before, so older scenes need no changes.
+
+- **Delay for mirrors** (0 to 60 frames) makes the copies show the image later; the source itself is not delayed. Each
+  frame of delay keeps one full-size image in video memory (about 8 MB at 1080p).
+- Sound: with **Enable Audio** on, the mirror plays the sound as it is at the point. This works for sources with both
+  picture and sound (media, browser, capture card); OBS adds video filters only to sources that have a picture.
+- The filters above the point run once per frame, however many mirrors show it.
+- Renaming the point is fine, the mirror follows it. A deleted or disabled point leaves the mirror empty; a point added
+  again under the same name is found again.
+- A loop (the point's own mirror used above the point, for example as a Dynamic Mask input) does not hang OBS. That
+  input stays empty instead.
+- A copy of the source (for example from duplicating a scene with copies of its sources) gets its own point.
 
 ## Writing a shader
 

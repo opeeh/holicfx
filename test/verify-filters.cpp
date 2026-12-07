@@ -11,6 +11,7 @@
 #include <obs.h>
 #include <obs-module.h>
 #include <graphics/graphics.h>
+#include <graphics/vec2.h>
 #include <util/base.h>
 #include <util/platform.h>
 
@@ -168,6 +169,16 @@ static void register_tone_source()
 	info.create = tone_create;
 	info.destroy = tone_destroy;
 	obs_register_source(&info);
+
+	// The same tone in a source that also has (empty) video, like a media or browser source:
+	// libobs adds video filters (such as Mirror Point) only to sources with video.
+	obs_source_info av = info;
+	av.id = "hfx-test-tone-av";
+	av.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO;
+	av.get_width = [](void *) -> uint32_t { return 16; };
+	av.get_height = [](void *) -> uint32_t { return 16; };
+	av.video_render = [](void *, gs_effect_t *) {};
+	obs_register_source(&av);
 }
 // Pushes 10 ms blocks of the sine until g_tone_run turns false.
 static void tone_thread(obs_source_t *src)
@@ -992,6 +1003,279 @@ int main(int argc, char **argv)
 		if (mir)
 			obs_source_release(mir);
 		release_src(orig);
+	}
+
+	// --- MIRROR POINT (0.9.2): Source Mirror shows the image from a place in the filter chain ---
+	if (section_enabled("mirror")) {
+		const char *POINT_ID = "streamfx-filter-mirror-point";
+		const std::string RED50 = "{\"Filter.ColorGrade.Gain.Red\":50.0}";
+		const std::string GRAY = "{\"Filter.ColorGrade.Correction.Saturation\":0.0}";
+		auto make_filter = [](const char *id, const char *name, const std::string &json) {
+			obs_data_t *s = obs_data_create_from_json(json.c_str());
+			obs_source_t *f = obs_source_create_private(id, name, s);
+			obs_data_release(s);
+			return f;
+		};
+		auto make_mirror = [](const char *name, const char *source, const char *point, bool audio, bool is_public) {
+			obs_data_t *s = obs_data_create();
+			obs_data_set_string(s, "Source.Mirror.Source", source);
+			obs_data_set_string(s, "Source.Mirror.Point", point);
+			obs_data_set_bool(s, "Source.Mirror.Audio", audio);
+			obs_source_t *m = is_public ? obs_source_create("streamfx-source-mirror", name, s, nullptr)
+						    : obs_source_create_private("streamfx-source-mirror", name, s);
+			obs_data_release(s);
+			if (m) {
+				obs_source_inc_showing(m);
+				obs_source_inc_active(m);
+			}
+			return m;
+		};
+		auto drop_mirror = [](obs_source_t *m) {
+			if (!m)
+				return;
+			obs_source_dec_active(m);
+			obs_source_dec_showing(m);
+			obs_source_remove(m);
+			obs_source_release(m);
+		};
+
+		// Expected images: after the first filter only, and after both filters.
+		frame_t exp_first, exp_full;
+		bool have_exp = render_with_filter("streamfx-filter-color-grade", RED50, exp_first) &&
+				render_with_filters({{"streamfx-filter-color-grade", RED50}, {"streamfx-filter-color-grade", GRAY}}, exp_full);
+
+		// Source with: red x0.5 -> Mirror Point "hfx-point" -> grayscale.
+		obs_source_t *src = make_shape("hfx-point-src", true);
+		obs_source_t *f1 = make_filter("streamfx-filter-color-grade", "red", RED50);
+		obs_source_t *pt = make_filter(POINT_ID, "hfx-point", "{}");
+		obs_source_t *f2 = make_filter("streamfx-filter-color-grade", "gray", GRAY);
+		if (!src || !f1 || !pt || !f2 || !have_exp) {
+			check("mirror-point", "creating the source, filters and expected images", false, "src=%p red=%p point=%p gray=%p", (void *)src, (void *)f1,
+			      (void *)pt, (void *)f2);
+		} else {
+			obs_source_filter_add(src, f1);
+			obs_source_filter_add(src, pt);
+			obs_source_filter_add(src, f2);
+			frame_t f;
+			long over = 0;
+			double md;
+
+			// The source itself: the point passes the image on unchanged.
+			if (render_frames(src, f)) {
+				md = max_diff(exp_full, f, &over, 2);
+				check("mirror-point", "source with a point = same chain without it", over == 0, "max difference %.0f, bytes >2: %ld", md, over);
+			}
+
+			// Mirror with the point: the image after "red", before "gray".
+			obs_source_t *mir = make_mirror("hfx-point-mirror", "hfx-point-src", "hfx-point", false, false);
+			if (mir && render_frames(mir, f)) {
+				md = max_diff(exp_first, f, &over, 2);
+				long over_full = 0;
+				max_diff(exp_full, f, &over_full, 3);
+				check("mirror-point", "mirror of the point = image at that place", over == 0 && over_full > 1000,
+				      "max difference %.0f, bytes >2: %ld; differs from the full chain in %ld bytes; size %ux%u", md, over, over_full,
+				      obs_source_get_width(mir), obs_source_get_height(mir));
+			}
+
+			// Mirror without a point: as before 0.9.2, the image after all filters.
+			obs_source_t *mir0 = make_mirror("hfx-point-mirror0", "hfx-point-src", "", false, false);
+			if (mir0 && render_frames(mir0, f)) {
+				md = max_diff(exp_full, f, &over, 2);
+				check("mirror-point", "mirror without a point = image after all filters", over == 0, "max difference %.0f, bytes >2: %ld", md, over);
+			}
+			drop_mirror(mir0);
+
+			// Renaming the point: the mirror keeps showing it and saves the new name.
+			obs_source_set_name(pt, "hfx-point-renamed");
+			if (mir && render_frames(mir, f)) {
+				md = max_diff(exp_first, f, &over, 2);
+				obs_data_t *saved = obs_save_source(mir);
+				obs_data_t *ss = obs_data_get_obj(saved, "settings");
+				std::string name = obs_data_get_string(ss, "Source.Mirror.Point");
+				obs_data_release(ss);
+				obs_data_release(saved);
+				check("mirror-point", "renamed point: same image, new name saved", over == 0 && name == "hfx-point-renamed", "bytes >2: %ld, saved name '%s'",
+				      over, name.c_str());
+			}
+
+			// Disabled point: the mirror shows nothing, the source still renders the full chain.
+			obs_source_set_enabled(pt, false);
+			if (mir && render_frames(mir, f))
+				check("mirror-point", "disabled point: mirror is empty", alpha_sum(f) == 0, "alpha sum %.0f", alpha_sum(f));
+			obs_source_set_enabled(pt, true);
+
+			// Deleted point: empty mirror, no crash; a new point with the saved name is found again.
+			obs_source_filter_remove(src, pt);
+			obs_source_release(pt);
+			pt = nullptr;
+			if (mir && render_frames(mir, f))
+				check("mirror-point", "deleted point: mirror is empty, no crash", alpha_sum(f) == 0, "alpha sum %.0f", alpha_sum(f));
+			obs_source_filter_remove(src, f2);
+			pt = make_filter(POINT_ID, "hfx-point-renamed", "{}");
+			obs_source_filter_add(src, pt);
+			obs_source_filter_add(src, f2);
+			if (mir && render_frames(mir, f)) {
+				md = max_diff(exp_first, f, &over, 2);
+				check("mirror-point", "point added again under the same name: found again", over == 0, "max difference %.0f, bytes >2: %ld", md, over);
+			}
+			drop_mirror(mir);
+
+			// Duplicated source (as when duplicating a scene with copies): its point works on its own.
+			obs_source_t *dup = obs_source_duplicate(src, "hfx-point-src-copy", false);
+			if (dup) {
+				obs_source_inc_showing(dup);
+				obs_source_inc_active(dup);
+				os_sleep_ms(150);
+				obs_source_t *mird = make_mirror("hfx-point-mirror-dup", "hfx-point-src-copy", "hfx-point-renamed", false, false);
+				if (mird && render_frames(mird, f)) {
+					md = max_diff(exp_first, f, &over, 2);
+					check("mirror-point", "duplicated source: mirror of its point", over == 0, "max difference %.0f, bytes >2: %ld", md, over);
+				}
+				drop_mirror(mird);
+				release_src(dup);
+			} else {
+				check("mirror-point", "duplicated source: mirror of its point", false, "obs_source_duplicate failed");
+			}
+
+			for (obs_source_t *x : {f2, pt, f1})
+				if (x) {
+					obs_source_filter_remove(src, x);
+					obs_source_release(x);
+				}
+			f1 = f2 = pt = nullptr;
+		}
+		for (obs_source_t *x : {f2, pt, f1})
+			if (x)
+				obs_source_release(x);
+		release_src(src);
+
+		// Delay and one capture per frame: a scene with the source (left half) and its mirror (right
+		// half). The source counts frames in red (+4 levels per frame, shader-feedback.effect); the
+		// point sits after the counter. Delay 0: both halves equal (the counter ran once per frame).
+		// Delay 10: the mirror is 10 frames (40 levels) behind.
+		{
+			std::string fb = g_shape_path;
+			size_t cut = fb.find_last_of("\\/");
+			fb = (cut == std::string::npos ? std::string() : fb.substr(0, cut + 1)) + "shader-feedback.effect";
+			for (char &c : fb)
+				if (c == '\\')
+					c = '/';
+			for (int delay : {0, 10}) {
+				obs_source_t *cnt_src = make_shape("hfx-count-src", true);
+				obs_source_t *cnt = make_filter("streamfx-filter-shader", "count",
+								"{\"Shader.Shader.File\":\"" + fb + "\",\"Shader.Shader.Technique\":\"Count\"}");
+				obs_source_t *cpt = make_filter(POINT_ID, "hfx-count-point", "{\"Filter.MirrorPoint.Delay\":" + std::to_string(delay) + "}");
+				obs_source_filter_add(cnt_src, cnt);
+				obs_source_filter_add(cnt_src, cpt);
+				obs_source_t *cmir = make_mirror("hfx-count-mirror", "hfx-count-src", "hfx-count-point", false, false);
+				obs_scene_t *scene = obs_scene_create_private("hfx-count-scene");
+				obs_source_t *ssrc = obs_scene_get_source(scene);
+				obs_sceneitem_t *i1 = obs_scene_add(scene, cmir); // mirror first: it triggers the capture
+				obs_sceneitem_t *i2 = obs_scene_add(scene, cnt_src);
+				vec2 half, left, right;
+				vec2_set(&half, 0.5f, 0.5f);
+				vec2_set(&left, 0.0f, 0.0f);
+				vec2_set(&right, 960.0f, 0.0f);
+				if (i1 && i2) {
+					obs_sceneitem_set_scale(i1, &half);
+					obs_sceneitem_set_scale(i2, &half);
+					obs_sceneitem_set_pos(i1, &right);
+					obs_sceneitem_set_pos(i2, &left);
+				}
+				obs_source_inc_showing(ssrc);
+				obs_source_inc_active(ssrc);
+				frame_t f;
+				if (i1 && i2 && render_frames(ssrc, f)) {
+					int l = f.at(480, 270)[0], r = f.at(1440, 270)[0];
+					int lag = (l - r + 256) % 256;
+					bool ok = delay == 0 ? (lag == 0) : (std::abs(lag - 4 * delay) <= 2);
+					check("mirror-point",
+					      delay == 0 ? "delay 0: mirror = source in the same frame (one capture)" : "delay 10 frames: mirror 10 frames behind",
+					      ok, "red: source %d, mirror %d, difference %d levels (expected %d)", l, r, lag, 4 * delay);
+				} else {
+					check("mirror-point", "delay: scene renders", false, "items %p %p", (void *)i1, (void *)i2);
+				}
+				obs_source_dec_active(ssrc);
+				obs_source_dec_showing(ssrc);
+				obs_scene_release(scene);
+				drop_mirror(cmir);
+				obs_source_filter_remove(cnt_src, cpt);
+				obs_source_filter_remove(cnt_src, cnt);
+				obs_source_release(cpt);
+				obs_source_release(cnt);
+				release_src(cnt_src);
+			}
+		}
+
+		// Loop: the source's chain uses its own mirror as an input (Dynamic Mask before the point).
+		// libobs cannot see this loop; the point and the mirror must stop it instead of hanging.
+		{
+			obs_source_t *lsrc = make_shape("hfx-loop-src", true);
+			obs_source_t *lmir = make_mirror("hfx-loop-mirror", "hfx-loop-src", "hfx-loop-point", false, true);
+			obs_source_t *lmask = make_filter("streamfx-filter-dynamic-mask", "loop-mask",
+							  "{\"Filter.DynamicMask.Input\":\"hfx-loop-mirror\",\"Filter.DynamicMask.Channel.Value.Channel.Alpha\":1.0}");
+			obs_source_t *lpt = make_filter(POINT_ID, "hfx-loop-point", "{}");
+			obs_source_filter_add(lsrc, lmask);
+			obs_source_filter_add(lsrc, lpt);
+			frame_t f, fs;
+			bool r1 = lmir && render_frames(lmir, f);
+			bool r2 = render_frames(lsrc, fs);
+			check("mirror-point", "loop through the point's own mirror: no hang", r1 && r2, "mirror rendered: %s, source rendered: %s", r1 ? "yes" : "no",
+			      r2 ? "yes" : "no");
+			obs_source_filter_remove(lsrc, lpt);
+			obs_source_filter_remove(lsrc, lmask);
+			obs_source_release(lpt);
+			obs_source_release(lmask);
+			drop_mirror(lmir);
+			release_src(lsrc);
+		}
+
+		// Sound: the point passes the sound at its place to a mirror with audio on (and a mirror
+		// without a point still gets the sound of the source, as before).
+		{
+			obs_source_t *tone = obs_source_create("hfx-test-tone-av", "hfx-point-tone", nullptr, nullptr);
+			obs_source_t *tpt = make_filter(POINT_ID, "hfx-tone-point", "{}");
+			obs_source_filter_add(tone, tpt);
+			obs_source_t *tmir = make_mirror("hfx-tone-mirror", "hfx-point-tone", "hfx-tone-point", true, false);
+			obs_source_t *tmir0 = make_mirror("hfx-tone-mirror0", "hfx-point-tone", "", true, false);
+			struct cap_t {
+				std::mutex m;
+				long frames = 0;
+				float peak = 0;
+			} cap_src, cap_pt, cap_plain;
+			auto cb = [](void *p, obs_source_t *, const struct audio_data *a, bool) {
+				auto c = static_cast<cap_t *>(p);
+				std::lock_guard<std::mutex> lk(c->m);
+				c->frames += a->frames;
+				if (a->data[0])
+					for (uint32_t i = 0; i < a->frames; i++)
+						c->peak = std::max(c->peak, std::abs(reinterpret_cast<const float *>(a->data[0])[i]));
+			};
+			std::vector<std::pair<obs_source_t *, cap_t *>> caps = {{tone, &cap_src}, {tmir, &cap_pt}, {tmir0, &cap_plain}};
+			for (auto &c : caps)
+				if (c.first)
+					obs_source_add_audio_capture_callback(c.first, cb, c.second);
+			g_tone_run = true;
+			std::thread th(tone_thread, tone);
+			os_sleep_ms(1500);
+			g_tone_run = false;
+			th.join();
+			os_sleep_ms(100);
+			for (auto &c : caps)
+				if (c.first)
+					obs_source_remove_audio_capture_callback(c.first, cb, c.second);
+			auto ok = [](cap_t &c) { return c.frames > 24000 && c.peak > 0.3f && c.peak < 0.6f; };
+			check("mirror-point", "sound from the point reaches the mirror", tmir && ok(cap_pt),
+			      "samples %ld, peak %.3f; the source itself: %ld samples, peak %.3f", cap_pt.frames, cap_pt.peak, cap_src.frames, cap_src.peak);
+			check("mirror-point", "mirror without a point: sound of the source as before", tmir0 && ok(cap_plain), "samples %ld, peak %.3f",
+			      cap_plain.frames, cap_plain.peak);
+			drop_mirror(tmir);
+			drop_mirror(tmir0);
+			obs_source_filter_remove(tone, tpt);
+			obs_source_release(tpt);
+			obs_source_remove(tone);
+			obs_source_release(tone);
+		}
 	}
 
 	// --- DYNAMIC MASK ---

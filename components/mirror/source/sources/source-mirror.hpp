@@ -5,6 +5,7 @@
 #pragma once
 #include "common.hpp"
 #include "gfx/gfx-source-texture.hpp"
+#include "obs/obs-weak-source.hpp"
 #include "obs/gs/gs-rendertarget.hpp"
 #include "obs/gs/gs-sampler.hpp"
 #include "obs/obs-signal-handler.hpp"
@@ -37,6 +38,16 @@ namespace streamfx::source::mirror {
 		std::shared_ptr<obs::audio_signal_handler>            _signal_audio;
 		std::pair<uint32_t, uint32_t>                         _source_size;
 
+		// Mirror Point (empty name: the image after all filters, as before 0.9.2)
+		std::mutex                                       _point_lock;
+		::streamfx::obs::weak_source                     _point;
+		std::string                                      _point_name;
+		::streamfx::obs::weak_source                     _point_audio_owner;
+		uint64_t                                         _point_audio_token;
+		uint32_t                                         _point_retry;
+		bool                                             _rendering;
+		std::unique_ptr<streamfx::obs::gs::rendertarget> _offscreen;
+
 		// Audio
 		bool                          _audio_enabled;
 		speaker_layout                _audio_layout;
@@ -62,8 +73,14 @@ namespace streamfx::source::mirror {
 		virtual void enum_all_sources(obs_source_enum_proc_t, void*) override;
 
 		private:
-		void acquire(std::string source_name);
+		void acquire(std::string source_name, std::string point_name);
 		void release();
+
+		// Finds the point by name on the current source (graphics or UI thread).
+		void resolve_point();
+		void attach_point_audio(::streamfx::obs::source const& point);
+		void detach_point_audio();
+		void render_point(::streamfx::obs::source const& source, ::streamfx::obs::source const& point);
 
 		void on_audio(::streamfx::obs::source, const struct audio_data*, bool);
 

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased (Version 0.9.2)
+
+Mirror Point: a copy of the image from any place in the filter chain. No settings migration: existing scenes look the
+same.
+
+### Added
+- **Mirror Point** filter (`streamfx-filter-mirror-point`, written for HolicFX). Placed anywhere in the filter chain of
+  a source, it publishes the image (and the sound) at that place under the filter's name and passes the image on
+  unchanged. The description in its settings says it copies the image and does not flip it.
+- **Source Mirror**: new **Mirror Point** setting with the points of the chosen source. With no point selected (the
+  default, and all older scenes) it shows the image after all filters, exactly as before.
+- Mirror Point: **Delay for mirrors**, 0 to 60 frames, for the mirrors only; the source is not delayed.
+- Mirror Point captures once per video frame. The filters above it run once per frame however many mirrors show it,
+  and a mirror rendered before its source (or with the source not shown anywhere) renders the source off screen once.
+- Sound at the point reaches a Source Mirror with **Enable Audio** on (for sources with picture and sound; libobs adds
+  video filters only to sources with a picture).
+- A loop through a point (its own mirror used above it in the chain, which libobs cannot detect) is stopped by the point
+  and the mirror instead of hanging OBS. Renaming the point keeps the mirror on it and saves the new name; a deleted
+  or disabled point leaves the mirror empty, and a point added again under the same name is found again.
+- 13 new pixel and sound checks for Mirror Point and Source Mirror in `test/verify-filters.cpp`.
+
+### Known limitations
+- If a mirror is drawn before its source in a frame, the filters below the point run twice in that frame (once off
+  screen). Filters with frame-to-frame state below a point (a shader using `PreviousOutput`) then advance twice.
+- Spout2 output (sending the point's image to other programs) is not included. The Spout2 SDK is BSD-2-Clause, but
+  sharing OBS's Direct3D 11 texture with it needs its own work and testing with a receiving program; planned as a
+  separate step.
+- Tested with libobs in the automated checks only, not yet in an OBS window.
+
 ## 0.9.1 (pre-release)
 
 Faster SDF Effects and blurs, a lighter 3D Transform, and shaders with several passes, HDR and sound input.
