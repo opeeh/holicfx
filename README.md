@@ -27,7 +27,7 @@ All images are rendered by HolicFX itself from a procedural test scene (`test/sh
 ![Color Grade](docs/images/color-grade.png)
 ![3D Transform](docs/images/3d-transform.png)
 
-Example shaders from `data\examples\shadersilter`:
+Example shaders from `data\examples\shaders\filter`:
 
 ![Shader: glitch](docs/images/shader-glitch.png)
 ![Shader: neon glow](docs/images/shader-neon-glow.png)
