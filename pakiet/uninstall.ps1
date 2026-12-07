@@ -1,5 +1,5 @@
-# HolicFX - odinstalowanie (OBS ma byc zamkniety). Usuwa katalog wtyczki; ustawienia scen zostaja w OBS.
-param([string]$Cel = "$env:ProgramData\obs-studio\plugins\holicfx")
+# HolicFX uninstaller (OBS must be closed). Removes the plugin folder; your scenes stay in OBS.
+param([string]$Target = "$env:ProgramData\obs-studio\plugins\holicfx")
 $ErrorActionPreference = 'Stop'
-if (Get-Process obs64 -ErrorAction SilentlyContinue) { throw 'OBS dziala - zamknij go i uruchom skrypt ponownie.' }
-if (Test-Path $Cel) { Remove-Item $Cel -Recurse -Force; Write-Host "Usunieto $Cel" } else { Write-Host "Nie znaleziono $Cel" }
+if (Get-Process obs64 -ErrorAction SilentlyContinue) { throw 'OBS is running. Close it and run the uninstaller again.' }
+if (Test-Path $Target) { Remove-Item $Target -Recurse -Force; Write-Host "Removed $Target" } else { Write-Host "Not found: $Target" }

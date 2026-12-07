@@ -1,5 +1,5 @@
 # Sklada archiwum wydania HolicFX z gotowego builda.
-# Uzycie: zbuduj-pakiet.ps1 -Wersja 1.0.0 [-Build <katalog build>] [-Wyjscie <katalog>]
+# Uzycie: zbuduj-pakiet.ps1 -Wersja 0.9.0 [-Build <katalog build>] [-Wyjscie <katalog>]
 # Wynik: <Wyjscie>\holicfx-<Wersja>-windows-x64-obs33.zip oraz plik .sha256 obok niego.
 param(
 	[Parameter(Mandatory = $true)][string]$Wersja,
@@ -21,8 +21,8 @@ New-Item -ItemType Directory -Force "$tmp\plugins\holicfx\bin\64bit" | Out-Null
 $tmp = (Resolve-Path $tmp).Path   # bez ".." w sciezce, inaczej Substring ponizej liczy zle
 Copy-Item $dll "$tmp\plugins\holicfx\bin\64bit\"
 Copy-Item $dane "$tmp\plugins\holicfx\data" -Recurse
-Copy-Item "$PSScriptRoot\instaluj.ps1", "$PSScriptRoot\odinstaluj.ps1" $tmp
-Copy-Item "$PSScriptRoot\README-PAKIET.txt" "$tmp\README.txt"
+Copy-Item "$PSScriptRoot\install.ps1", "$PSScriptRoot\uninstall.ps1", "$PSScriptRoot\install.bat", "$PSScriptRoot\uninstall.bat" $tmp
+Copy-Item "$PSScriptRoot\README-PACKAGE.txt" "$tmp\README.txt"
 Copy-Item "$repo\LICENSE", "$repo\NOTICE.md" $tmp
 # sumy SHA256 wszystkich plikow poza samym plikiem sum
 $sumy = Get-ChildItem $tmp -Recurse -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | ForEach-Object {
