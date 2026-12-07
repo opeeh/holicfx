@@ -5,6 +5,7 @@
 // docs/images/make-images.py turns them into the PNG files used in README.md.
 //
 // Usage: holicfx-showcase <holicfx.dll> <holicfx data> <libobs/data/> <showcase.effect> <output folder>
+//        [examples/shaders/filter folder, default: <holicfx data>\examples\shadersilter]
 // Exit: code 0 = every case was written and libobs logged no errors.
 #include <obs.h>
 #include <obs-module.h>
@@ -16,7 +17,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -98,12 +101,45 @@ static bool render(obs_source_t *src, std::vector<uint8_t> &pixels)
 	return true;
 }
 
+// ---------- a sound for the audio example: 80 Hz (bass) sine at 70% of full scale ----------
+static std::atomic<bool> g_tone_run{false};
+static const char *tone_name(void *)
+{
+	return "HolicFX showcase tone";
+}
+static void *tone_create(obs_data_t *, obs_source_t *src)
+{
+	return src;
+}
+static void tone_destroy(void *) {}
+static void tone_thread(obs_source_t *src)
+{
+	const uint32_t rate = 48000, block = 480;
+	std::vector<float> buf(block);
+	uint64_t n = 0, next = os_gettime_ns();
+	while (g_tone_run.load()) {
+		for (uint32_t i = 0; i < block; i++, n++)
+			buf[i] = 0.7f * float(std::sin(2.0 * 3.14159265358979323846 * 80.0 * double(n) / double(rate)));
+		obs_source_audio a = {};
+		a.data[0] = reinterpret_cast<const uint8_t *>(buf.data());
+		a.frames = block;
+		a.speakers = SPEAKERS_MONO;
+		a.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		a.samples_per_sec = rate;
+		a.timestamp = next;
+		obs_source_output_audio(src, &a);
+		next += 10000000ull;
+		if (next > os_gettime_ns())
+			os_sleepto_ns(next);
+	}
+}
+
 // ---------- cases ----------
 struct demo_case {
 	const char *name;      // output file name without extension
 	const char *technique; // "Scene" or "Logo"
 	const char *filter_id; // nullptr = the source without a filter
-	const char *settings;  // filter settings as JSON
+	const char *settings;  // filter settings as JSON; %EX% = folder of the example filter shaders
 };
 
 // Colors are 0xAABBGGRR.
@@ -122,6 +158,10 @@ static const demo_case CASES[] = {
 	 R"("Filter.SDFEffects.Outline":true,"Filter.SDFEffects.Outline.Width":8,"Filter.SDFEffects.Outline.Color":4294967295,"Filter.SDFEffects.Outline.Alpha":100,)"
 	 R"("Filter.SDFEffects.Shadow.Outer":true,"Filter.SDFEffects.Shadow.Outer.Range.Maximum":24,"Filter.SDFEffects.Shadow.Outer.Offset.X":14,)"
 	 R"("Filter.SDFEffects.Shadow.Outer.Offset.Y":14,"Filter.SDFEffects.Shadow.Outer.Color":4278190080,"Filter.SDFEffects.Shadow.Outer.Alpha":70})"},
+	// Example shaders from data/examples/shaders/filter.
+	{"scene-glitch", "Scene", "streamfx-filter-shader", R"({"Shader.Shader.File":"%EX%/glitch.effect","Shader.Shader.Technique":"Draw","_00_Strength":80.0,"_02_Split":1.5})"},
+	{"logo-neon-glow", "Logo", "streamfx-filter-shader", R"({"Shader.Shader.File":"%EX%/neon-glow.effect","Shader.Shader.Technique":"Draw","_03_Flicker":0.0})"},
+	{"scene-audio-pulse", "Scene", "streamfx-filter-shader", R"({"Shader.Shader.File":"%EX%/audio-pulse.effect","Shader.Shader.Technique":"Draw","Shader.Shader.Audio":"hfx-showcase-tone"})"},
 };
 
 int main(int argc, char **argv)
@@ -132,6 +172,10 @@ int main(int argc, char **argv)
 	}
 	std::string effect = argv[4];
 	std::string out_dir = argv[5];
+	std::string examples = (argc > 6) ? argv[6] : (std::string(argv[2]) + "/examples/shaders/filter");
+	for (char &c : examples)
+		if (c == '\\')
+			c = '/';
 
 	base_set_log_handler(log_handler, nullptr);
 	if (!obs_startup("en-US", nullptr, nullptr))
@@ -162,6 +206,18 @@ int main(int argc, char **argv)
 		return 5;
 	obs_add_main_render_callback(draw_cb, nullptr);
 
+	obs_source_info tone_info = {};
+	tone_info.id = "hfx-showcase-tone";
+	tone_info.type = OBS_SOURCE_TYPE_INPUT;
+	tone_info.output_flags = OBS_SOURCE_AUDIO;
+	tone_info.get_name = tone_name;
+	tone_info.create = tone_create;
+	tone_info.destroy = tone_destroy;
+	obs_register_source(&tone_info);
+	obs_source_t *tone = obs_source_create("hfx-showcase-tone", "hfx-showcase-tone", nullptr, nullptr);
+	g_tone_run = true;
+	std::thread pusher(tone_thread, tone);
+
 	int written = 0;
 	for (const demo_case &c : CASES) {
 		obs_data_t *s = obs_data_create();
@@ -181,7 +237,10 @@ int main(int argc, char **argv)
 
 		obs_source_t *flt = nullptr;
 		if (c.filter_id) {
-			obs_data_t *fs = obs_data_create_from_json(c.settings);
+			std::string json = c.settings;
+			for (size_t at; (at = json.find("%EX%")) != std::string::npos;)
+				json.replace(at, 4, examples);
+			obs_data_t *fs = obs_data_create_from_json(json.c_str());
 			flt = obs_source_create_private(c.filter_id, c.filter_id, fs);
 			obs_data_release(fs);
 			if (!flt) {
@@ -215,6 +274,11 @@ int main(int argc, char **argv)
 		obs_source_remove(base);
 		obs_source_release(base);
 	}
+
+	g_tone_run = false;
+	pusher.join();
+	obs_source_remove(tone);
+	obs_source_release(tone);
 
 	obs_remove_main_render_callback(draw_cb, nullptr);
 	os_sleep_ms(200);

@@ -1,0 +1,82 @@
+// HolicFX - test shader for the verification tests: passes that read the previous pass (PassInput).
+// Half: two passes, each halves the color, but only when PassInfo names the right pass.
+// Boost: x4, then x0.25. Only a 16-bit float target (RGBA16F) keeps values above 1 between passes.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 ViewSize<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+uniform texture2d PassInput;
+uniform float4 PassInfo; // x: pass index, y: pass count
+
+float4 PSHalf(VertData v) : TARGET
+{
+	float4 c = PassInput.Sample(def_sampler, v.uv);
+	float  expected = (PassInfo.y == 2.0) ? 1.0 : 0.0;
+	return float4(c.rgb * 0.5 * expected, c.a);
+}
+
+float4 PSUp(VertData v) : TARGET
+{
+	float4 c = PassInput.Sample(def_sampler, v.uv);
+	return float4(c.rgb * ((PassInfo.x < 0.5) ? 4.0 : 0.0), c.a);
+}
+
+float4 PSDown(VertData v) : TARGET
+{
+	float4 c = PassInput.Sample(def_sampler, v.uv);
+	return float4(c.rgb * ((PassInfo.x > 0.5) ? 0.25 : 0.0), c.a);
+}
+
+technique Half
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSHalf(v);
+	}
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSHalf(v);
+	}
+}
+
+technique Boost
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSUp(v);
+	}
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSDown(v);
+	}
+}

@@ -1,0 +1,73 @@
+// HolicFX - test shader for the verification tests: size metadata and audio input.
+// Size:  red = width / 4096, green = height / 4096, blue = width * (1 / width) / 2, alpha = 1.
+// Audio: red = overall level, green = band of 1 kHz, blue = band of 100 Hz, alpha = sound present.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 ViewSize<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+uniform float4 InputASize; // width, height, 1/width, 1/height
+uniform float4 RenderInfo; // x: 1 for RGBA16F
+uniform texture2d AudioSpectrum;
+uniform float4 AudioLevels;
+uniform float4 AudioInfo; // x: band count, y: sound present
+
+float4 PSSize(VertData v) : TARGET
+{
+	return float4(InputASize.x / 4096.0, InputASize.y / 4096.0, InputASize.x * InputASize.z * 0.5, 1.0 - RenderInfo.x);
+}
+
+float band(float hz)
+{
+	// Bands are spaced evenly in log frequency from 30 Hz to 16 kHz.
+	float b = floor(AudioInfo.x * log(hz / 30.0) / log(16000.0 / 30.0));
+	return AudioSpectrum.Sample(def_sampler, float2((b + 0.5) / AudioInfo.x, 0.5)).r;
+}
+
+float4 PSAudio(VertData v) : TARGET
+{
+	return float4(AudioLevels.x, band(1000.0), band(100.0), AudioInfo.y);
+}
+
+technique Size
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSSize(v);
+	}
+}
+
+technique Audio
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSAudio(v);
+	}
+}

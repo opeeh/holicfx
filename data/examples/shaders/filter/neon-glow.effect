@@ -1,0 +1,134 @@
+// HolicFX example shader (2026): neon glow around the shape. Part of HolicFX, GPL-2.0.
+//
+// Two passes: the first blurs the shape's alpha sideways, the second blurs it up and down and
+// puts a colored glow under the picture, with a thin bright rim on the edge. Works best on
+// sources with a transparent background (a logo, text, a keyed camera).
+//
+// Shows how a shader with several passes works: each pass reads the previous one through
+// PassInput, the original picture stays readable as InputA, and InputASize gives its size.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 Time<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+uniform texture2d PassInput;
+uniform float4    PassInfo;   // x: index of this pass, y: number of passes
+uniform float4    InputASize; // width, height, 1/width, 1/height
+
+uniform float4 _00_Color<
+	string name = "Glow color";
+	string field_type = "slider";
+	float4 minimum = {0., 0., 0., 0.};
+	float4 maximum = {100., 100., 100., 100.};
+	float4 step = {1., 1., 1., 1.};
+	float4 scale = {0.01, 0.01, 0.01, 0.01};
+> = {10., 90., 100., 100.};
+
+uniform float _01_Radius<
+	string name = "Radius (px)";
+	string field_type = "slider";
+	float minimum = 1.;
+	float maximum = 64.;
+	float step = 1.;
+	float scale = 1.;
+> = 24.;
+
+uniform float _02_Intensity<
+	string name = "Intensity";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 400.;
+	float step = 1.;
+	float scale = 0.01;
+> = 180.;
+
+uniform float _03_Flicker<
+	string name = "Flicker";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 100.;
+	float step = 1.;
+	float scale = 0.01;
+> = 15.;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Border;
+	AddressV = Border;
+	BorderColor = 00000000;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+#define TAPS 24
+
+// Gaussian blur of channel "a" (pass 0: InputA alpha) or "r" (pass 1: result of pass 0) along dir.
+float blur(texture2d tex, float2 uv, float2 dir, bool from_alpha)
+{
+	float sigma = _01_Radius / 2.5;
+	float sum = 0.0, weight = 0.0;
+	for (int i = -TAPS; i <= TAPS; i++) {
+		float  d = float(i) * (_01_Radius / float(TAPS));
+		float  w = exp(-0.5 * d * d / (sigma * sigma));
+		float4 s = tex.Sample(def_sampler, uv + dir * d);
+		sum += w * (from_alpha ? s.a : s.r);
+		weight += w;
+	}
+	return sum / weight;
+}
+
+float4 PSHorizontal(VertData v) : TARGET
+{
+	float a = blur(PassInput, v.uv, float2(InputASize.z, 0.0), true);
+	return float4(a, a, a, 1.0);
+}
+
+float4 PSVertical(VertData v) : TARGET
+{
+	float  glow  = blur(PassInput, v.uv, float2(0.0, InputASize.w), false);
+	float4 image = InputA.Sample(def_sampler, v.uv);
+
+	float flicker = 1.0 - _03_Flicker * 0.5 * (0.5 + 0.5 * sin(Time.x * 23.0) * sin(Time.x * 7.3));
+	float amount  = saturate(glow * _02_Intensity * flicker) * _00_Color.a;
+
+	// Thin bright rim where the shape's alpha changes.
+	float rim = saturate(1.0 - abs(image.a - 0.5) * 2.0) * 0.8;
+
+	// Premultiplied: the glow sits under the picture.
+	float3 glow_rgb = _00_Color.rgb * amount;
+	float4 result;
+	result.rgb = image.rgb + glow_rgb * (1.0 - image.a) + _00_Color.rgb * rim * image.a;
+	result.a   = image.a + amount * (1.0 - image.a);
+	return result;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSHorizontal(v);
+	}
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSVertical(v);
+	}
+}

@@ -1,0 +1,121 @@
+// HolicFX example shader (2026): picture that pulses to music. Part of HolicFX, GPL-2.0.
+//
+// Choose the sound in the filter settings ("Audio Source": the source this filter is on, or any
+// other source with sound, e.g. Desktop Audio). The picture grows and lights up with the bass,
+// and an optional spectrum bar runs along the bottom.
+//
+// Shows the audio input: AudioLevels (overall, bass, mid, treble), AudioSpectrum (one value per
+// frequency band) and AudioInfo (number of bands, whether sound is arriving).
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+uniform texture2d AudioSpectrum; // AudioInfo.x bands, 30 Hz .. 16 kHz, values 0..1
+uniform float4    AudioLevels;   // x: overall, y: bass, z: mid, w: treble, 0..1
+uniform float4    AudioInfo;     // x: number of bands, y: 1 while sound is arriving
+
+uniform int _00_Band<
+	string name = "React to";
+	string field_type = "enum";
+	int enum_0 = 0;
+	string enum_0_name = "Bass";
+	int enum_1 = 1;
+	string enum_1_name = "Mid";
+	int enum_2 = 2;
+	string enum_2_name = "Treble";
+	int enum_3 = 3;
+	string enum_3_name = "Everything";
+> = 0;
+
+uniform float _01_Zoom<
+	string name = "Zoom on a beat (%)";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 30.;
+	float step = 0.5;
+	float scale = 0.01;
+> = 6.;
+
+uniform float _02_Flash<
+	string name = "Flash on a beat";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 100.;
+	float step = 1.;
+	float scale = 0.01;
+> = 35.;
+
+uniform float _03_Threshold<
+	string name = "Ignore below";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 95.;
+	float step = 1.;
+	float scale = 0.01;
+> = 40.;
+
+uniform bool _04_Bars<
+	string name = "Spectrum bar at the bottom";
+> = true;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Border;
+	AddressV = Border;
+	BorderColor = 00000000;
+};
+
+sampler_state band_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+float4 PSPulse(VertData v) : TARGET
+{
+	float level = (_00_Band == 0) ? AudioLevels.y : (_00_Band == 1) ? AudioLevels.z : (_00_Band == 2) ? AudioLevels.w : AudioLevels.x;
+	// Only the part above the threshold counts, stretched back to 0..1.
+	float beat = saturate((level - _03_Threshold) / max(1.0 - _03_Threshold, 0.05)) * AudioInfo.y;
+
+	float2 uv    = (v.uv - 0.5) / (1.0 + _01_Zoom * beat) + 0.5;
+	float4 color = InputA.Sample(def_sampler, uv);
+	color.rgb   *= 1.0 + _02_Flash * beat;
+
+	if (_04_Bars && AudioInfo.x > 0.0) {
+		float bands = AudioInfo.x;
+		float index = floor(v.uv.x * bands);
+		float value = AudioSpectrum.Sample(band_sampler, float2((index + 0.5) / bands, 0.5)).r;
+		float inside = step(frac(v.uv.x * bands), 0.8); // gaps between bars
+		float height = 0.18 * value;
+		if (v.uv.y > 1.0 - height && inside > 0.5) {
+			float3 bar = lerp(float3(0.2, 0.9, 1.0), float3(1.0, 0.3, 0.8), index / bands);
+			color = float4(lerp(color.rgb, bar, 0.85), max(color.a, 0.85));
+		}
+	}
+	return color;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSPulse(v);
+	}
+}

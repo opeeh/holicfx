@@ -1,0 +1,48 @@
+// HolicFX - test shader for the verification tests: PreviousOutput (the last frame of this shader).
+// Each frame adds 1/64 to red (wrapping at 1), so 30 frames later red has moved by 120 of 256 levels.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 ViewSize<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Point;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+uniform texture2d PreviousOutput;
+
+float4 PSCount(VertData v) : TARGET
+{
+	float4 p = PreviousOutput.Sample(def_sampler, v.uv);
+	return float4(frac(p.r + 1.0 / 64.0 + 1.0 / 1024.0) - 1.0 / 1024.0, 0.0, 0.0, 1.0);
+}
+
+technique Count
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSCount(v);
+	}
+}

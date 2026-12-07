@@ -25,6 +25,7 @@
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -145,6 +146,54 @@ static bool render_frames(obs_source_t *src, frame_t &last, frame_t *prev = null
 	return true;
 }
 
+
+// ---------- test audio source: a 1 kHz sine at half of full scale ----------
+static std::atomic<bool> g_tone_run{false};
+static const char *tone_name(void *)
+{
+	return "HolicFX test tone";
+}
+static void *tone_create(obs_data_t *, obs_source_t *src)
+{
+	return src;
+}
+static void tone_destroy(void *) {}
+static void register_tone_source()
+{
+	obs_source_info info = {};
+	info.id = "hfx-test-tone";
+	info.type = OBS_SOURCE_TYPE_INPUT;
+	info.output_flags = OBS_SOURCE_AUDIO;
+	info.get_name = tone_name;
+	info.create = tone_create;
+	info.destroy = tone_destroy;
+	obs_register_source(&info);
+}
+// Pushes 10 ms blocks of the sine until g_tone_run turns false.
+static void tone_thread(obs_source_t *src)
+{
+	const uint32_t rate = 48000, block = 480;
+	std::vector<float> buf(block);
+	uint64_t n = 0;
+	uint64_t next = os_gettime_ns();
+	while (g_tone_run.load()) {
+		for (uint32_t i = 0; i < block; i++, n++)
+			buf[i] = 0.5f * float(std::sin(2.0 * 3.14159265358979323846 * 1000.0 * double(n) / double(rate)));
+		obs_source_audio a = {};
+		a.data[0] = reinterpret_cast<const uint8_t *>(buf.data());
+		a.frames = block;
+		a.speakers = SPEAKERS_MONO;
+		a.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		a.samples_per_sec = rate;
+		a.timestamp = next;
+		obs_source_output_audio(src, &a);
+		next += 10000000ull;
+		uint64_t now = os_gettime_ns();
+		if (next > now)
+			os_sleepto_ns(next);
+	}
+}
+
 // ---------- source creation ----------
 static std::string g_shape_path, g_posterize_path, g_sections;
 static bool section_enabled(const char *n)
@@ -205,6 +254,35 @@ static bool render_with_filter(const char *filter_id, const std::string &json, f
 	bool ok = render_frames(base, out_frame, prev);
 	obs_source_filter_remove(base, flt);
 	obs_source_release(flt);
+	release_src(base);
+	return ok;
+}
+
+// Several filters on one source, in order.
+static bool render_with_filters(const std::vector<std::pair<std::string, std::string>> &filters, frame_t &out_frame)
+{
+	obs_source_t *base = make_shape("hfx-base", false);
+	if (!base)
+		return false;
+	std::vector<obs_source_t *> added;
+	for (auto &[id, json] : filters) {
+		out("# render: %s %s (filter %zu of %zu)", id.c_str(), json.c_str(), added.size() + 1, filters.size());
+		obs_data_t *s = obs_data_create_from_json(json.c_str());
+		obs_source_t *flt = obs_source_create_private(id.c_str(), id.c_str(), s);
+		obs_data_release(s);
+		if (!flt) {
+			out("[ERROR] cannot create filter %s", id.c_str());
+			g_errors++;
+			continue;
+		}
+		obs_source_filter_add(base, flt);
+		added.push_back(flt);
+	}
+	bool ok = (added.size() == filters.size()) && render_frames(base, out_frame);
+	for (obs_source_t *flt : added) {
+		obs_source_filter_remove(base, flt);
+		obs_source_release(flt);
+	}
 	release_src(base);
 	return ok;
 }
@@ -432,6 +510,7 @@ int main(int argc, char **argv)
 	obs_module_t *mod = nullptr;
 	if (obs_open_module(&mod, argv[1], argv[2]) != MODULE_SUCCESS || !obs_init_module(mod))
 		return 5;
+	register_tone_source();
 	obs_add_main_render_callback(draw_cb, nullptr);
 
 	out("# HolicFX filter verification, frames per case: %d, resolution %dx%d", g_target, W, H);
@@ -534,6 +613,57 @@ int main(int argc, char **argv)
 				int eh = edge_width(f), ev = edge_width_vertical(f);
 				// the top of the circle is curved, so an X blur softens it a little in Y too; an area blur would make both wide
 				check("blur", std::string(t) + " directional 64 px, angle 0: blurs mostly along X", eh >= 20 && ev * 4 < eh, "edge width X %d, Y %d", eh, ev);
+			}
+		}
+	}
+
+	// HolicFX 0.9.1: Rotational and Zoom blurs (two passes above 24 taps)
+	if (section_enabled("blur")) {
+		frame_t f;
+		for (const char *t : {"box", "gaussian"}) {
+			auto js = [&](const char *sub, const char *size) {
+				return std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"" + sub +
+				       "\",\"Filter.Blur.Angle\":10,\"Filter.Blur.Size\":" + size + "}";
+			};
+			// rotation around the circle center: the checkerboard inside is smeared, the circle keeps its alpha
+			double g[3] = {-1, -1, -1}, as = 0;
+			const char *sz[3] = {"8", "64", "256"};
+			for (int i = 0; i < 3; i++)
+				if (render_with_filter("streamfx-filter-blur", js("rotational", sz[i]), f)) {
+					g[i] = interior_gradient(f);
+					if (i == 2)
+						as = alpha_sum(f) / ref_alpha;
+				}
+			check("blur", std::string(t) + " rotational: smears more with size 8>64>=256 (gradient), keeps alpha +-3%",
+			      g[0] > 0 && g[1] < g[0] && g[2] <= g[1] * 1.05 && g[0] < ref_grad && as > 0.97 && as < 1.03,
+			      "gradient 8:%.3f 64:%.3f 256:%.3f (ref %.3f), alpha ratio at 256: %.4f", g[0], g[1], g[2], ref_grad, as);
+			// zoom from the circle center: the edge is smeared outwards
+			int ew[3] = {-1, -1, -1};
+			for (int i = 0; i < 3; i++)
+				ew[i] = render_with_filter("streamfx-filter-blur", js("zoom", sz[i]), f) ? edge_width(f) : -1;
+			check("blur", std::string(t) + " zoom: edge widens with size 8<64<=256", ew[0] > 0 && ew[0] < ew[1] && ew[1] <= ew[2],
+			      "edge width 8:%d 64:%d 256:%d", ew[0], ew[1], ew[2]);
+			// sizes just below and just above the two-pass threshold look the same
+			// kernel reach - 1 > 24 taps: box at size 24, gaussian rotational (reach 2 x size) at 12.5, gaussian zoom at 25.
+			// A step of 0.2 across the threshold (one pass -> two passes) must change the image about as much as the
+			// same step below it (both one pass).
+			for (const char *sub : {"rotational", "zoom"}) {
+				bool        box = std::string(t) == "box", rot = std::string(sub) == "rotational";
+				const char *s0  = box ? "23.7" : (rot ? "12.2" : "24.7");
+				const char *s1  = box ? "23.9" : (rot ? "12.4" : "24.9");
+				const char *s2  = box ? "24.1" : (rot ? "12.6" : "25.1");
+				frame_t a, b, c;
+				if (render_with_filter("streamfx-filter-blur", js(sub, s0), a) && render_with_filter("streamfx-filter-blur", js(sub, s1), b) &&
+				    render_with_filter("streamfx-filter-blur", js(sub, s2), c)) {
+					long   o_below = 0, o_across = 0;
+					double m_below = max_diff(a, b, &o_below, 4), m_across = max_diff(b, c, &o_across, 4);
+					check("blur", std::string(t) + " " + sub + ": no jump at the two-pass threshold (" + s1 + " -> " + s2 + ")",
+					      // the second pass samples the first one again (bilinear), which softens the checkerboard a little more:
+					      // allow that on up to 1% of the frame, but no larger difference than a normal step of 0.2
+					      m_across <= m_below * 1.5 + 4 && o_across <= o_below * 2 + W * H / 100,
+					      "across: max diff %.0f, pixels over 4: %ld; below (%s -> %s): max diff %.0f, pixels over 4: %ld", m_across, o_across, s0, s1,
+					      m_below, o_below);
+				}
 			}
 		}
 	}
@@ -647,6 +777,40 @@ int main(int argc, char **argv)
 					break;
 			check("transform", "scale 50%: circle radius 300 -> 150 px", std::abs(ext_r - 150) <= 3, "radius %d px", ext_r);
 		}
+		// HolicFX 0.9.1: the filters share one pool of targets and mip-mapped textures
+		{
+			const std::string rot180 = "{\"Camera.Mode\":0,\"Rotation.Z\":180.0}";
+			if (render_with_filters({{"streamfx-filter-transform", rot180}, {"streamfx-filter-transform", rot180}}, f)) {
+				double as = alpha_sum(f) / ref_alpha;
+				check("transform", "two filters on one source, 180 + 180: rectangle back in place, alpha kept",
+				      alpha(f, 450, 825) > 200 && alpha(f, 960, 540) > 250 && std::abs(as - 1) < 0.01, "alpha(450,825)=%d alpha(960,540)=%d ratio %.4f",
+				      alpha(f, 450, 825), alpha(f, 960, 540), as);
+			}
+			const std::string rot90 = "{\"Camera.Mode\":0,\"Rotation.Z\":90.0,\"Mipmapping\":true}";
+			// One filter alone must move the rectangle (a skipped filter would leave it in place).
+			if (render_with_filter("streamfx-filter-transform", rot90, f))
+				check("transform", "mip-mapping, Z rotation 90: rectangle moved", alpha(f, 450, 825) == 0 && alpha(f, 960, 540) > 250,
+				      "alpha(450,825)=%d alpha(960,540)=%d", alpha(f, 450, 825), alpha(f, 960, 540));
+			if (render_with_filters({{"streamfx-filter-transform", rot90},
+						 {"streamfx-filter-transform", rot90},
+						 {"streamfx-filter-transform", rot90},
+						 {"streamfx-filter-transform", rot90}},
+						f)) {
+				double as = alpha_sum(f) / ref_alpha;
+				check("transform", "four filters with mip-mapping, 4 x 90: rectangle back in place",
+				      alpha(f, 450, 825) > 200 && alpha(f, 960, 540) > 250 && std::abs(as - 1) < 0.03, "alpha(450,825)=%d alpha(960,540)=%d ratio %.4f",
+				      alpha(f, 450, 825), alpha(f, 960, 540), as);
+			}
+			if (render_with_filter("streamfx-filter-transform", "{\"Camera.Mode\":0,\"Scale.X\":25.0,\"Scale.Y\":25.0,\"Mipmapping\":true}", f)) {
+				int ext_r = 0;
+				for (int x = 960; x < W; x++)
+					if (alpha(f, x, 540) > 128)
+						ext_r = x - 960;
+					else
+						break;
+				check("transform", "mip-mapping, scale 25%: circle radius 300 -> 75 px", std::abs(ext_r - 75) <= 3, "radius %d px", ext_r);
+			}
+		}
 		if (render_with_filter("streamfx-filter-transform", "{}", f)) {
 			long over = 0;
 			double md = max_diff(ref, f, &over, 3);
@@ -680,6 +844,126 @@ int main(int argc, char **argv)
 			      "pixels %ld, intermediate channels %ld, means %.0f/%.0f/%.0f", tot, bad, m[0], m[1], m[2]);
 			check("shader", "posterize: shape preserved (alpha as in the reference)", std::abs(alpha_sum(f) / ref_alpha - 1) < 0.01, "alpha ratio %.4f",
 			      alpha_sum(f) / ref_alpha);
+		}
+
+		// Test shaders next to test/shape.effect.
+		std::string dir = g_shape_path;
+		for (char &c : dir)
+			if (c == '\\')
+				c = '/';
+		dir = dir.substr(0, dir.find_last_of('/') + 1);
+		auto shader_json = [&](const char *file, const char *tech, const char *extra = "") {
+			return std::string("{\"Shader.Shader.File\":\"") + dir + file + "\",\"Shader.Shader.Technique\":\"" + tech + "\"" + extra + "}";
+		};
+		double mr[3];
+		long ref_count = 0;
+		mean_rgb(ref, mr, &ref_count);
+
+		// Multiple passes: each pass reads the previous one through PassInput and knows its index.
+		if (render_with_filter("streamfx-filter-shader", shader_json("shader-chain.effect", "Half"), f)) {
+			double m[3];
+			mean_rgb(f, m);
+			double r = m[0] / mr[0], b = m[2] / mr[2];
+			check("shader", "two passes x0.5 through PassInput (PassInfo checked): color x0.25", std::abs(r - 0.25) < 0.02 && std::abs(b - 0.25) < 0.02 &&
+			      std::abs(alpha_sum(f) / ref_alpha - 1) < 0.01, "red ratio %.3f, blue ratio %.3f, alpha ratio %.4f", r, b, alpha_sum(f) / ref_alpha);
+		}
+		// HDR: x4 then x0.25 survives only in a 16-bit float target.
+		if (render_with_filter("streamfx-filter-shader", shader_json("shader-chain.effect", "Boost", ",\"Shader.Shader.Format\":\"RGBA16F\""), f)) {
+			long over = 0;
+			double md = max_diff(ref, f, &over, 3);
+			check("shader", "RGBA16F: x4 then x0.25 gives the original image", over < 2000, "max difference %.0f, bytes >3: %ld", md, over);
+		}
+		if (render_with_filter("streamfx-filter-shader", shader_json("shader-chain.effect", "Boost", ",\"Shader.Shader.Format\":\"RGBA\""), f)) {
+			int top = 0;
+			for (int y = 0; y < H; y += 2)
+				for (int x = 0; x < W; x += 2)
+					for (int c = 0; c < 3; c++)
+						top = std::max<int>(top, f.at(x, y)[c]);
+			check("shader", "RGBA (8-bit): x4 then x0.25 is clipped to 64 or less", top <= 66 && top >= 60, "brightest channel %d", top);
+		}
+		// Size metadata.
+		if (render_with_filter("streamfx-filter-shader", shader_json("shader-info.effect", "Size"), f)) {
+			const uint8_t *p = f.at(960, 540);
+			check("shader", "InputASize = 1920x1080 (and 1/width), RenderInfo.x = 0 for RGBA",
+			      std::abs(p[0] - 120) <= 2 && std::abs(p[1] - 67) <= 2 && std::abs(p[2] - 128) <= 2 && p[3] >= 253, "pixel %d/%d/%d/%d (expected 120/67/128/255)",
+			      p[0], p[1], p[2], p[3]);
+		}
+		// PreviousOutput: the shader sees its own last frame.
+		{
+			frame_t prev;
+			if (render_with_filter("streamfx-filter-shader", shader_json("shader-feedback.effect", "Count"), f, &prev)) {
+				int step = (int(f.at(960, 540)[0]) - int(prev.at(960, 540)[0]) + 256) % 256;
+				int step2 = (int(f.at(100, 100)[0]) - int(prev.at(100, 100)[0]) + 256) % 256;
+				check("shader", "PreviousOutput: +1/64 per frame, 30 frames = +120 levels", std::abs(step - 120) <= 4 && std::abs(step2 - 120) <= 4,
+				      "change over 30 frames: %d (center), %d (corner)", step, step2);
+			}
+		}
+		// Audio input: a 1 kHz sine at -6 dB from another source.
+		{
+			obs_source_t *tone = obs_source_create("hfx-test-tone", "hfx-tone", nullptr, nullptr);
+			g_tone_run = true;
+			std::thread pusher(tone_thread, tone);
+			if (render_with_filter("streamfx-filter-shader", shader_json("shader-info.effect", "Audio", ",\"Shader.Shader.Audio\":\"hfx-tone\""), f)) {
+				const uint8_t *p = f.at(960, 540);
+				check("shader", "audio: 1 kHz sine at -6 dB lifts level and the 1 kHz band, not 100 Hz", p[0] > 200 && p[1] > 200 && p[2] < 60 && p[3] > 250,
+				      "level %d, 1 kHz band %d, 100 Hz band %d, sound present %d (of 255)", p[0], p[1], p[2], p[3]);
+			}
+			g_tone_run = false;
+			pusher.join();
+			if (render_with_filter("streamfx-filter-shader", shader_json("shader-info.effect", "Audio", ",\"Shader.Shader.Audio\":\"hfx-tone\""), f)) {
+				const uint8_t *p = f.at(960, 540);
+				check("shader", "audio: source without sound gives 0", p[0] < 5 && p[1] < 5 && p[3] < 5, "level %d, 1 kHz band %d, sound present %d", p[0],
+				      p[1], p[3]);
+			}
+			obs_source_remove(tone);
+			obs_source_release(tone);
+		}
+
+		// Ready-made examples (data/examples/shaders/filter), next to posterize.effect.
+		std::string ex = pp.substr(0, pp.find_last_of('/') + 1);
+		auto example_json = [&](const char *file, const char *extra = "") {
+			return std::string("{\"Shader.Shader.File\":\"") + ex + file + "\",\"Shader.Shader.Technique\":\"Draw\"" + extra + "}";
+		};
+		if (render_with_filter("streamfx-filter-shader", example_json("glitch.effect", ",\"_00_Strength\":0.0,\"_02_Split\":0.0"), f)) {
+			long over = 0;
+			double md = max_diff(ref, f, &over, 3);
+			check("shader", "glitch.effect with strength 0: image unchanged", over < 200, "max difference %.0f, bytes >3: %ld", md, over);
+		}
+		if (render_with_filter("streamfx-filter-shader", example_json("glitch.effect", ",\"_00_Strength\":100.0,\"_02_Split\":2.0"), f)) {
+			long over = 0;
+			max_diff(ref, f, &over, 8);
+			check("shader", "glitch.effect with strength 100: picture broken up", over > 20000 && std::abs(alpha_sum(f) / ref_alpha - 1) < 0.5,
+			      "bytes >8 changed: %ld, alpha ratio %.3f", over, alpha_sum(f) / ref_alpha);
+		}
+		if (render_with_filter("streamfx-filter-shader", example_json("neon-glow.effect", ",\"_03_Flicker\":0.0,\"_01_Radius\":24.0"), f)) {
+			int beyond = extent_beyond(f, 8);
+			int a_out = alpha(f, 960 + 300 + 12, 540);
+			int a_far = alpha(f, 960 + 300 + 80, 540);
+			check("shader", "neon-glow.effect (2 passes): glow outside the shape, fading out", beyond >= 10 && beyond <= 40 && a_out > 40 && a_far == 0 &&
+			      alpha(f, 960, 540) >= 253, "glow reach %d px, alpha 12 px out %d, 80 px out %d", beyond, a_out, a_far);
+		}
+		if (render_with_filter("streamfx-filter-shader", example_json("audio-pulse.effect"), f)) {
+			long over = 0;
+			double md = max_diff(ref, f, &over, 3);
+			check("shader", "audio-pulse.effect without sound: image unchanged", over < 200, "max difference %.0f, bytes >3: %ld", md, over);
+		}
+		{
+			obs_source_t *tone = obs_source_create("hfx-test-tone", "hfx-tone", nullptr, nullptr);
+			g_tone_run = true;
+			std::thread pusher(tone_thread, tone);
+			// React to the overall level (-6 dB = 0.9) with no threshold, zoom 20%, flash 0, no bars.
+			if (render_with_filter("streamfx-filter-shader",
+					       example_json("audio-pulse.effect", ",\"Shader.Shader.Audio\":\"hfx-tone\",\"_00_Band\":3,\"_01_Zoom\":20.0,\"_02_Flash\":0.0,\"_03_Threshold\":0.0,\"_04_Bars\":false"), f)) {
+				// The circle (radius 300) grows by up to 20% around the center.
+				int r = 0;
+				for (int x = 960; x < W && alpha(f, x, 540) > 128; x++)
+					r = x - 960;
+				check("shader", "audio-pulse.effect with sound: picture zooms in", r >= 340 && r <= 362, "circle radius %d px (300 without sound)", r);
+			}
+			g_tone_run = false;
+			pusher.join();
+			obs_source_remove(tone);
+			obs_source_release(tone);
 		}
 	}
 

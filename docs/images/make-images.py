@@ -62,6 +62,9 @@ def main() -> None:
         "sdf-effects.png": compare(logo, load(src, "logo-sdf"), "SDF Effects (glow, outline, shadow)", logo_crop),
         "color-grade.png": compare(scene, load(src, "scene-color-grade"), "Color Grade (cool night look)"),
         "3d-transform.png": compare(scene, load(src, "scene-transform"), "3D Transform (perspective)"),
+        "shader-glitch.png": compare(scene, load(src, "scene-glitch"), "Shader: glitch.effect"),
+        "shader-neon-glow.png": compare(logo, load(src, "logo-neon-glow"), "Shader: neon-glow.effect", logo_crop),
+        "shader-audio-pulse.png": compare(scene, load(src, "scene-audio-pulse"), "Shader: audio-pulse.effect (80 Hz tone)"),
     }
     for name, img in images.items():
         img.save(out / name, optimize=True)

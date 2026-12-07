@@ -1,0 +1,98 @@
+// HolicFX example shader (2026): digital glitch. Part of HolicFX, GPL-2.0.
+//
+// Shifts random horizontal bands sideways and splits the color channels. The pattern changes
+// several times a second; "Strength" sets how much of the picture breaks up.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 Time<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+uniform float _00_Strength<
+	string name = "Strength";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 100.;
+	float step = 1.;
+	float scale = 0.01;
+> = 50.;
+
+uniform float _01_Speed<
+	string name = "Changes per second";
+	string field_type = "slider";
+	float minimum = 1.;
+	float maximum = 30.;
+	float step = 1.;
+	float scale = 1.;
+> = 8.;
+
+uniform float _02_Split<
+	string name = "Color split (% of width)";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 5.;
+	float step = 0.1;
+	float scale = 0.01;
+> = 1.;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+float hash(float2 p)
+{
+	return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
+}
+
+float4 PSGlitch(VertData v) : TARGET
+{
+	float step_t = floor(Time.x * _01_Speed);
+	float2 uv    = v.uv;
+
+	// Bands of two sizes, so the breakup does not look like a regular grid.
+	float coarse = floor(uv.y * 12.0);
+	float fine   = floor(uv.y * 60.0);
+	float pick   = max(hash(float2(coarse, step_t)), hash(float2(fine, step_t + 17.0)) * 0.9);
+	float active = step(1.0 - _00_Strength * 0.45, pick);
+	float shift  = (hash(float2(fine, step_t + 3.0)) - 0.5) * 0.12 * _00_Strength * active;
+	uv.x += shift;
+
+	float split = _02_Split * (0.4 + 0.6 * active) * _00_Strength * 2.0;
+	float4 r = InputA.Sample(def_sampler, uv + float2(split, 0.0));
+	float4 g = InputA.Sample(def_sampler, uv);
+	float4 b = InputA.Sample(def_sampler, uv - float2(split, 0.0));
+
+	float4 color = float4(r.r, g.g, b.b, max(max(r.a, g.a), b.a));
+	// Broken bands flicker brighter.
+	color.rgb *= 1.0 + active * 0.25 * hash(float2(coarse, step_t + 9.0));
+	return color;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSGlitch(v);
+	}
+}

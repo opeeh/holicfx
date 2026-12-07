@@ -11,8 +11,9 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 - **Blur**: blurs a source.
 - **SDF Effects**: glow, shadow and outline.
 - **Color Grade**: color correction.
-- **Shader**: custom shaders as a filter, a source and a transition. Ready-made examples are installed with the plugin
-  in `data\examples\shaders`, for example pixelate (mosaic), rounded corners, CRT, vignette and swirl.
+- **Shader**: custom shaders as a filter, a source and a transition, with several passes, 16-bit float (HDR) targets and
+  sound input. Ready-made examples are installed with the plugin in `data\examples\shaders`, for example glitch, neon
+  glow, picture pulsing to music, pixelate (mosaic), rounded corners, CRT, vignette and swirl.
 - **3D Transform**: rotate and move a source in 3D space.
 - **Source Mirror**: mirrors another source.
 - **Dynamic Mask**: masks driven by another source.
@@ -25,6 +26,86 @@ All images are rendered by HolicFX itself from a procedural test scene (`test/sh
 ![SDF Effects](docs/images/sdf-effects.png)
 ![Color Grade](docs/images/color-grade.png)
 ![3D Transform](docs/images/3d-transform.png)
+
+Example shaders from `data\examples\shadersilter`:
+
+![Shader: glitch](docs/images/shader-glitch.png)
+![Shader: neon glow](docs/images/shader-neon-glow.png)
+![Shader: audio pulse](docs/images/shader-audio-pulse.png)
+
+## Ready-made looks
+
+Settings that work well on stream. Add the filter with right-click on the source → **Filters** → **+**.
+
+| Look | Source | Filter and settings |
+|---|---|---|
+| Glowing text | Text (GDI+) | **SDF Effects**: Outer Glow on, Width 16, Sharpness 0, color of your brand; Outline on, Width 3, white. |
+| Camera shadow | Camera (cropped or with a mask) | **SDF Effects**: Outer Shadow on, Maximum 24, Offset X 10 and Y 10, black, Alpha 60%. |
+| Soft background | Game or screen capture behind the camera | **Blur**: Gaussian, Area, Size 24. Large sizes cost about the same as small ones. |
+| Neon logo | Image with a transparent background | **Shader**: `neon-glow.effect`, Radius 24, Intensity 180, Flicker 15. |
+| Picture pulsing to music | Camera, logo or overlay | **Shader**: `audio-pulse.effect`, Audio Source: *Desktop Audio*, React to: Bass, Zoom 6%. |
+| Glitch on a scene change | Any source (use as a short filter on a hotkey) | **Shader**: `glitch.effect`, Strength 60, Changes per second 12. |
+
+## Writing a shader
+
+A shader is an OBS effect file (`.effect`, HLSL-like). Choose it in the **Shader** filter, source or transition and pick
+a technique. Every `uniform` that is not provided automatically becomes a setting; the annotations `name`,
+`field_type = "slider"`, `minimum`, `maximum`, `step` and `scale` describe it (see the files in `data\examples\shaders`).
+Changes to the file are picked up while OBS runs.
+
+Provided automatically when the shader declares them:
+
+| Uniform | What it holds |
+|---|---|
+| `float4x4 ViewProj` | Projection, use it in the vertex shader. |
+| `texture2d InputA`, `InputB` | The filtered source (filter), the two scenes (transition). |
+| `float4 Time` | x: seconds since start, y: seconds in the current second, z: whole seconds, w: random. |
+| `float4 ViewSize` | Width and height of the output, and their inverses. |
+| `float4 InputASize`, `InputBSize` | Width, height, 1/width, 1/height of the inputs. |
+| `texture2d PassInput`, `float4 PassInfo` | Several passes, see below. PassInfo x: index of the pass, y: number of passes. |
+| `texture2d PreviousOutput` | The last frame this shader produced (trails, echoes, counters). |
+| `float4 RenderInfo` | x: 1 when the shader renders in 16-bit float, y: SDR white level in nits, z: 1 when OBS works in HDR. |
+| `texture2d AudioSpectrum`, `float4 AudioLevels`, `float4 AudioInfo` | Sound, see below. |
+
+**Several passes.** When a technique has more than one `pass` and the shader declares `texture2d PassInput`, the passes
+run one after another and each pass reads the result of the previous one through `PassInput` (the first pass reads the
+input). `InputA` stays the original picture in every pass. Shaders without `PassInput` behave as before.
+`neon-glow.effect` is a short example: the first pass blurs sideways, the second up and down.
+
+**HDR.** Set **Render Format** to *16-bit float (RGBA16F, HDR)* in the shader settings to render in 16-bit float. Values above 1 then survive
+between passes and frames (bright glows, light accumulation); the default *8-bit (RGBA)* is 8 bits per channel as before.
+
+**Sound.** Choose **Audio Source** in the shader settings: *(this source)* for the source the filter is on, or any other
+source with sound (Desktop Audio, a microphone, a media source). The shader then gets:
+
+- `AudioLevels`: x overall, y bass (30–250 Hz), z mid (250–2000 Hz), w treble (2–16 kHz), each 0 to 1;
+- `AudioSpectrum`: a 64×1 texture, one value 0 to 1 per band, bands spaced evenly in log frequency from 30 Hz to 16 kHz;
+- `AudioInfo`: x number of bands, y 1 while sound is arriving, z sample rate.
+
+0 means −60 dB or quieter and 1 means full scale. Values rise at once and fall back over about 0.15 s. A minimal shader
+that brightens the picture with the bass:
+
+```hlsl
+uniform float4x4 ViewProj<bool automatic = true;>;
+uniform texture2d InputA<bool automatic = true;>;
+uniform float4 AudioLevels;
+
+sampler_state def_sampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+struct VertData { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+
+VertData VSDefault(VertData v) { v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); return v; }
+
+float4 PSBass(VertData v) : TARGET
+{
+	float4 c = InputA.Sample(def_sampler, v.uv);
+	return float4(c.rgb * (1.0 + AudioLevels.y), c.a);
+}
+
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSBass(v); } }
+```
+
+To read one band: `AudioSpectrum.Sample(point_sampler, float2((band + 0.5) / AudioInfo.x, 0.5)).r`. See
+`audio-pulse.effect` for a complete example with a spectrum bar.
 
 ## Install
 
@@ -45,7 +126,7 @@ Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up yo
 (GeForce GTX 1650 and GTX 1080 Ti;
 performance also measured on an RTX 4070 SUPER).
 
-- Every filter is checked at the pixel level (61 checks), including StreamFX 0.10 / 0.12 settings compatibility.
+- Every filter is checked at the pixel level (85 checks), including StreamFX 0.10 / 0.12 settings compatibility.
 - A 10-minute soak test with all filters, 1500 create/destroy cycles and resizes shows no errors, hangs or memory growth.
 - Blur, SDF Effects, Color Grade and 3D Transform were checked in a real OBS 33.0.3 window.
 
