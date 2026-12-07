@@ -27,6 +27,8 @@ namespace streamfx::filter::sdf_effects {
 		// Distance Field (Jump Flooding, see effects/sdf/sdf-producer.effect)
 		std::shared_ptr<streamfx::obs::gs::rendertarget> _jfa_a;
 		std::shared_ptr<streamfx::obs::gs::rendertarget> _jfa_b;
+		std::shared_ptr<streamfx::obs::gs::rendertarget> _jfa_coarse_a; // half-size field for wide ranges
+		std::shared_ptr<streamfx::obs::gs::rendertarget> _jfa_coarse_b;
 		std::shared_ptr<streamfx::obs::gs::rendertarget> _sdf_rt;
 		std::shared_ptr<streamfx::obs::gs::texture>      _sdf_texture;
 		double_t                                         _sdf_scale;
@@ -36,6 +38,8 @@ namespace streamfx::filter::sdf_effects {
 		public:
 		// Number of jump passes needed for a distance of `range` texels (one extra 1-texel pass and the
 		// first pass are part of it). Public so that the tests can check it.
+		// From this many passes (ranges above 16 px) the long jumps run on a half-size field.
+		static constexpr uint32_t coarse_from_passes = 5;
 		static uint32_t jump_passes(float range);
 		static float    reach(uint32_t passes);
 

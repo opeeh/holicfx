@@ -15,19 +15,31 @@
 // texels look for the nearest outside texel. A neighbour of the opposite class is a candidate by
 // itself; a neighbour of the same class passes on the candidate it already found.
 //
-// Intermediate state (RGBA16F, point sampled with Load):
-//   RG: offset in texels from this texel to the nearest opposite texel found so far, or NO_SEED.
-//   B:  1 if the texel is inside, 0 if it is outside.
+// Intermediate state (R32F, read with Load), one whole number below 2^24 so that it is exact:
+//   ((offset.x + 1024) * 2048 + (offset.y + 1024)) * 4 + class
+// where offset is the texel offset to the nearest opposite texel found so far (x = -1024 when none
+// was found yet) and class is 0 for outside texels, 1 for inside texels and 2 for mixed blocks (see
+// below). Four bytes per texel instead of eight.
 //
-// Output of the "Final" technique (RG32F, same layout as the previous generator, read by
+// Wide ranges (the filter decides) run the long jumps on a field of half the size, where each texel
+// stands for a block of 2x2 texels: "inside" or "outside" when all four agree, "mixed" otherwise. A
+// mixed block holds both classes, so it is a candidate for every texel and needs no search itself;
+// thin lines therefore survive the smaller field. "Refine" then moves the result to the full size:
+// every texel checks the texels of the block its half-size texel found, and its own neighbours one
+// and two texels away. Normal steps of 2 and 1 texels after it correct what the coarse search
+// missed. Each long jump then costs a quarter of the work.
+//
+// Output of the "Final" technique (RG16F: distances up to 512 texels keep 1/4 texel or better, read by
 // sdf-consumer.effect):
 //   R: if outside, distance in texels to the nearest inside texel / MAX_DISTANCE, otherwise 0.
 //   G: if inside, distance in texels to the nearest outside texel / MAX_DISTANCE, otherwise 0.
 // Texels with no opposite texel within reach get _reach.
 
-#define MAX_DISTANCE 65536.0
+#define MAX_DISTANCE 1024.0 // must match sdf-consumer.effect
 #define NO_SEED 16384.0
 #define NO_SEED_TEST 8192.0
+#define OFFSET_BIAS 1024.0
+#define OFFSET_SPAN 2048.0
 
 // OBS Default
 uniform float4x4 ViewProj;
@@ -35,6 +47,8 @@ uniform float4x4 ViewProj;
 // Inputs
 uniform texture2d _image;    // source image (only for the "First" technique)
 uniform texture2d _jfa;      // previous pass (all other techniques)
+uniform texture2d _coarse;   // result of the half-size search (only for the "Refine" technique)
+uniform float2    _fine_size; // size of the full field (only for the half-size techniques)
 uniform float2    _size;     // size of the field in texels
 uniform float     _threshold;
 uniform float     _step;     // jump distance of this pass in texels
@@ -79,6 +93,39 @@ float inside_at(float2 t)
 	return (_image.Sample(imageSampler, (t + 0.5) / _size).a > _threshold) ? 1.0 : 0.0;
 }
 
+// x, y: offset (or NO_SEED), z: class
+float pack_state(float2 offset, float cls)
+{
+	float2 o = (abs(offset.x) < NO_SEED_TEST) ? offset : float2(-OFFSET_BIAS, -OFFSET_BIAS);
+	return ((o.x + OFFSET_BIAS) * OFFSET_SPAN + (o.y + OFFSET_BIAS)) * 4.0 + cls;
+}
+
+// Only multiplications by powers of two and floor(): exact, and cheaper than fmod() and division.
+float3 unpack_state(float v)
+{
+	float q   = floor(v * 0.25);
+	float cls = v - q * 4.0;
+	float xb  = floor(q * (1.0 / OFFSET_SPAN));
+	float y   = q - xb * OFFSET_SPAN - OFFSET_BIAS;
+	float x   = xb - OFFSET_BIAS;
+	return (xb > 0.5) ? float3(x, y, cls) : float3(NO_SEED, NO_SEED, cls);
+}
+
+// Class of the 2x2 block of full texels behind half-size texel c: 0 outside, 1 inside, 2 mixed.
+float block_class(float2 c)
+{
+	float any_in = 0.0, any_out = 0.0;
+	[unroll] for (int y = 0; y < 2; y++) {
+		[unroll] for (int x = 0; x < 2; x++) {
+			float2 f = min(c * 2.0 + float2(x, y), _fine_size - 1.0);
+			float  a = (_image.Sample(imageSampler, (f + 0.5) / _fine_size).a > _threshold) ? 1.0 : 0.0;
+			any_in  = max(any_in, a);
+			any_out = max(any_out, 1.0 - a);
+		}
+	}
+	return (any_in > 0.5) ? ((any_out > 0.5) ? 2.0 : 1.0) : 0.0;
+}
+
 void consider(float2 offset, inout float2 best, inout float best_d2)
 {
 	float d2 = dot(offset, offset);
@@ -110,12 +157,15 @@ float4 PS_First(VertDataOut v_in) : TARGET
 		}
 	}
 
-	return float4(best, self_in, 1.0);
+	return float4(pack_state(best, self_in), 0.0, 0.0, 1.0);
 }
 
-float4 jump(float2 t, float jump_size)
+float3 jump(float2 t, float jump_size)
 {
-	float4 here    = _jfa.Load(int3(int2(t), 0));
+	float3 here    = unpack_state(_jfa.Load(int3(int2(t), 0)).r);
+	if (here.b > 1.5) {
+		return float3(NO_SEED, NO_SEED, here.b); // a mixed block needs no search
+	}
 	float2 best    = here.rg;
 	float  best_d2 = (abs(best.x) < NO_SEED_TEST) ? dot(best, best) : NO_SEED * NO_SEED * 4.0;
 
@@ -129,7 +179,7 @@ float4 jump(float2 t, float jump_size)
 			if (!in_field(n)) {
 				continue;
 			}
-			float4 other = _jfa.Load(int3(int2(n), 0));
+			float3 other = unpack_state(_jfa.Load(int3(int2(n), 0)).r);
 			if (other.b != here.b) {
 				// The neighbour itself belongs to the other class.
 				consider(o, best, best_d2);
@@ -140,18 +190,86 @@ float4 jump(float2 t, float jump_size)
 		}
 	}
 
-	return float4(best, here.b, 1.0);
+	return float3(best, here.b);
 }
 
 float4 PS_Step(VertDataOut v_in) : TARGET
 {
-	return jump(texel_of(v_in.uv), _step);
+	float3 r = jump(texel_of(v_in.uv), _step);
+	return float4(pack_state(r.xy, r.z), 0.0, 0.0, 1.0);
+}
+
+// First pass on the half-size field: like PS_First, on the classes of 2x2 blocks.
+float4 PS_CoarseFirst(VertDataOut v_in) : TARGET
+{
+	float2 t       = texel_of(v_in.uv);
+	float  self_c  = block_class(t);
+	float2 best    = float2(NO_SEED, NO_SEED);
+	float  best_d2 = NO_SEED * NO_SEED * 4.0;
+
+	if (self_c < 1.5) {
+		[unroll] for (int y = -1; y <= 1; y++) {
+			[unroll] for (int x = -1; x <= 1; x++) {
+				if ((x == 0) && (y == 0)) {
+					continue;
+				}
+				float2 o = float2(x, y) * _step;
+				float2 n = t + o;
+				if (in_field(n) && (block_class(n) != self_c)) {
+					consider(o, best, best_d2);
+				}
+			}
+		}
+	}
+
+	return float4(pack_state(best, self_c), 0.0, 0.0, 1.0);
+}
+
+// Full-size pass after the half-size search: the texels of the block that the search found, and
+// the texel's own neighbours one and two texels away.
+float4 PS_Refine(VertDataOut v_in) : TARGET
+{
+	float2 t       = texel_of(v_in.uv);
+	float  self_in = inside_at(t);
+	float2 best    = float2(NO_SEED, NO_SEED);
+	float  best_d2 = NO_SEED * NO_SEED * 4.0;
+
+	float2 c     = floor(t * 0.5);
+	float3 found = unpack_state(_coarse.Load(int3(int2(c), 0)).r);
+	if ((found.b < 1.5) && (abs(found.r) < NO_SEED_TEST)) {
+		float2 block = (c + found.rg) * 2.0;
+		[unroll] for (int y = 0; y < 2; y++) {
+			[unroll] for (int x = 0; x < 2; x++) {
+				float2 f = block + float2(x, y);
+				if (in_field(f) && (inside_at(f) != self_in)) {
+					consider(f - t, best, best_d2);
+				}
+			}
+		}
+	}
+
+	[unroll] for (int k = 1; k <= 2; k++) {
+		[unroll] for (int y = -1; y <= 1; y++) {
+			[unroll] for (int x = -1; x <= 1; x++) {
+				if ((x == 0) && (y == 0)) {
+					continue;
+				}
+				float2 o = float2(x, y) * float(k);
+				float2 n = t + o;
+				if (in_field(n) && (inside_at(n) != self_in)) {
+					consider(o, best, best_d2);
+				}
+			}
+		}
+	}
+
+	return float4(pack_state(best, self_in), 0.0, 0.0, 1.0);
 }
 
 // Last pass: one more step of 1 texel (improves the rare JFA misses) and conversion to distances.
 float4 PS_Final(VertDataOut v_in) : TARGET
 {
-	float4 r    = jump(texel_of(v_in.uv), 1.0);
+	float3 r    = jump(texel_of(v_in.uv), 1.0);
 	float  dist = (abs(r.r) < NO_SEED_TEST) ? min(length(r.rg), _reach) : _reach;
 	dist /= MAX_DISTANCE;
 	return (r.b > 0.5) ? float4(0.0, dist, 0.0, 0.0) : float4(dist, 0.0, 0.0, 0.0);
@@ -181,5 +299,23 @@ technique Final
 	{
 		vertex_shader = VSDefault(v_in);
 		pixel_shader  = PS_Final(v_in);
+	}
+}
+
+technique CoarseFirst
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PS_CoarseFirst(v_in);
+	}
+}
+
+technique Refine
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PS_Refine(v_in);
 	}
 }

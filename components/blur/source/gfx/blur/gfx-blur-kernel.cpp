@@ -5,6 +5,7 @@
 
 #include "warning-disable.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include "warning-enable.hpp"
@@ -158,5 +159,62 @@ namespace streamfx::gfx::blur {
 		}
 
 		gs_blend_state_pop();
+	}
+
+	void render_path(streamfx::obs::gs::effect& effect, const char* technique, kernel_shape const& k, std::shared_ptr<streamfx::obs::gs::texture> input, std::shared_ptr<streamfx::obs::gs::rendertarget> temp, std::shared_ptr<streamfx::obs::gs::rendertarget> output, std::function<void()> const& set_common)
+	{
+		uint32_t const width  = input->get_width();
+		uint32_t const height = input->get_height();
+		auto           gfx    = ::streamfx::gfx::util::get();
+
+		// pKernel of common.effect: 32 x float4. Only the second pass of a two-pass blur fills it.
+		std::array<float, 128> cells{};
+		float                  cell_count = 0.f;
+
+		auto pass = [&](std::shared_ptr<streamfx::obs::gs::texture> from, std::shared_ptr<streamfx::obs::gs::rendertarget> to, kernel_shape const& shape, float tap_scale, float count) {
+			auto op = to->render(width, height);
+			gs_ortho(0, 1., 0, 1., 0, 1.);
+			// libobs clears all effect parameters when a technique ends: set every one for each pass.
+			set_common();
+			apply_kernel(effect, shape);
+			effect.get_parameter("pTapScale").set_float(tap_scale);
+			effect.get_parameter("pCells").set_float(count);
+			effect.get_parameter("pKernel").set_value(cells.data(), cells.size());
+			effect.get_parameter("pImage").set_texture(from);
+			while (gs_effect_loop(effect.get_object(), technique)) {
+				gfx->draw_fullscreen_triangle();
+			}
+		};
+
+		if ((k.radius - 1.f) <= path_limit) {
+			pass(input, output, k, 1.f, 0.f);
+			return;
+		}
+
+		// The narrowest step that keeps the second pass within `path_limit` taps per side: right above
+		// the limit the steps are 3 taps wide, at the largest sizes about 23.
+		float const half = std::max(1.f, std::ceil(((k.radius - 1.f) / path_limit - 1.f) * 0.5f));
+		float const step = half * 2.f + 1.f;
+		// Weight of cell n: the summed weight of the taps n * step - half ... n * step + half, the same
+		// weights as weight_at() in kernel.effect.
+		auto weight = [&](float i) {
+			i       = std::abs(i);
+			float w = std::clamp(k.radius - i, 0.f, 1.f);
+			return (k.sigma > 0.f) ? w * std::exp(-(i * i) / (2.f * k.sigma * k.sigma)) : w;
+		};
+		for (size_t n = 0; n < cells.size(); n++) {
+			float sum = 0.f;
+			for (float j = -half; j <= half; j += 1.f) {
+				sum += (n == 0 && j == 0.f) ? 1.f : weight(float(n) * step + j);
+			}
+			if (sum <= 0.f) {
+				break;
+			}
+			cells[n]   = sum;
+			cell_count = float(n + 1);
+		}
+
+		pass(input, temp, box_kernel(half), 1.f, 0.f);
+		pass(temp->get_texture(), output, k, step, cell_count);
 	}
 } // namespace streamfx::gfx::blur

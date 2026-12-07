@@ -349,20 +349,13 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::box_rotationa
 	// One Pass Blur
 	streamfx::obs::gs::effect effect = _data->get_effect();
 	if (effect) {
-		effect.get_parameter("pImage").set_texture(_input_texture);
-		effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
-		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
-		::streamfx::gfx::blur::apply_kernel(effect, ::streamfx::gfx::blur::box_kernel(_size));
-		effect.get_parameter("pAngle").set_float(float(_angle / _size));
-		effect.get_parameter("pCenter").set_float2(float(_center.first), float(_center.second));
-
-		{
-			auto op = _rendertarget->render(uint32_t(width), uint32_t(height));
-			gs_ortho(0, 1., 0, 1., 0, 1.);
-			while (gs_effect_loop(effect.get_object(), "Rotate")) {
-				_data->get_gfx_util()->draw_fullscreen_triangle();
-			}
-		}
+		auto common = [&]() {
+			effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
+			effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
+			effect.get_parameter("pAngle").set_float(float(_angle / _size));
+			effect.get_parameter("pCenter").set_float2(float(_center.first), float(_center.second));
+		};
+		::streamfx::gfx::blur::render_path(effect, "Rotate", ::streamfx::gfx::blur::box_kernel(_size), _input_texture, _rendertarget2, _rendertarget, common);
 	}
 
 	gs_blend_state_pop();
@@ -418,19 +411,12 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::box_zoom::ren
 	// One Pass Blur
 	streamfx::obs::gs::effect effect = _data->get_effect();
 	if (effect) {
-		effect.get_parameter("pImage").set_texture(_input_texture);
-		effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
-		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
-		::streamfx::gfx::blur::apply_kernel(effect, ::streamfx::gfx::blur::box_kernel(_size));
-		effect.get_parameter("pCenter").set_float2(float(_center.first), float(_center.second));
-
-		{
-			auto op = _rendertarget->render(uint32_t(width), uint32_t(height));
-			gs_ortho(0, 1., 0, 1., 0, 1.);
-			while (gs_effect_loop(effect.get_object(), "Zoom")) {
-				_data->get_gfx_util()->draw_fullscreen_triangle();
-			}
-		}
+		auto common = [&]() {
+			effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
+			effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
+			effect.get_parameter("pCenter").set_float2(float(_center.first), float(_center.second));
+		};
+		::streamfx::gfx::blur::render_path(effect, "Zoom", ::streamfx::gfx::blur::box_kernel(_size), _input_texture, _rendertarget2, _rendertarget, common);
 	}
 
 	gs_blend_state_pop();

@@ -86,9 +86,7 @@ namespace streamfx::gfx {
 			std::shared_ptr<::streamfx::obs::gs::texture>      _input_texture;
 			std::shared_ptr<::streamfx::obs::gs::rendertarget> _rendertarget;
 			std::shared_ptr<::streamfx::gfx::blur::downscaled_blur> _scaled;
-
-			private:
-			std::shared_ptr<::streamfx::obs::gs::rendertarget> _rendertarget2;
+			std::shared_ptr<::streamfx::obs::gs::rendertarget>      _rendertarget2;
 
 			public:
 			gaussian();

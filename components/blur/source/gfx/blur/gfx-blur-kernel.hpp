@@ -9,6 +9,7 @@
 #include "obs/gs/gs-texture.hpp"
 
 #include "warning-disable.hpp"
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -60,6 +61,16 @@ namespace streamfx::gfx::blur {
 		// The result is written to `output` at the size of `input`.
 		void render(streamfx::obs::gs::effect& effect, kernel_shape const& k, std::shared_ptr<streamfx::obs::gs::texture> input, std::shared_ptr<streamfx::obs::gs::rendertarget> output, std::pair<double_t, double_t> step_scale, bool area, float dir_x, float dir_y, float limit);
 	};
+
+	// Rotational and Zoom blurs ("Rotate" / "Zoom" techniques of kernel.effect): taps follow a path
+	// (an arc or a ray), and moving along the path twice adds the two moves. A kernel that reaches
+	// further than `path_limit` taps is split in two passes: a short box of m = 2h + 1 taps, then the
+	// kernel itself sampled every m taps (at most `path_limit` per side). Together they cover every
+	// tap, so the result is the kernel as a staircase of m-wide steps and the cost stays almost flat.
+	// `set_common` sets the parameters other than pImage, pSigma, pRadius and pTapScale.
+	void render_path(streamfx::obs::gs::effect& effect, const char* technique, kernel_shape const& k, std::shared_ptr<streamfx::obs::gs::texture> input, std::shared_ptr<streamfx::obs::gs::rendertarget> temp, std::shared_ptr<streamfx::obs::gs::rendertarget> output, std::function<void()> const& set_common);
+
+	static constexpr float path_limit = 24.f;
 
 	// Reach limits for choose_factor(): area blurs read 2 x (limit / 2) samples per pass.
 	static constexpr float area_limit        = 24.f;

@@ -20,6 +20,8 @@
 
 uniform float pSigma;
 uniform float pRadius;
+uniform float pTapScale; // Rotate and Zoom: distance between taps, in taps (see render_path)
+uniform float pCells;    // Rotate and Zoom: 0, or the number of cell weights in pKernel (second pass of render_path)
 
 float weight_at(float i)
 {
@@ -61,20 +63,39 @@ technique Draw {
 	}
 }
 
+// Rotate and Zoom: tap n of the path. In the second pass of a two-pass path blur (pCells > 0)
+// tap n stands for the pTapScale taps around n * pTapScale, and its weight is their summed weight,
+// computed on the CPU (kernelAt). Otherwise it is tap n of the kernel.
+bool path_tap(int n, out float i, out float w)
+{
+	if (pCells > 0.5) {
+		i = float(n) * pTapScale;
+		w = kernelAt(uint(n));
+		return float(n) < pCells;
+	}
+	i = float(n);
+	w = weight_at(i);
+	return i < pRadius;
+}
+
+float path_center()
+{
+	return (pCells > 0.5) ? kernelAt(0u) : 1.0;
+}
+
 //------------------------------------------------------------------------------
 // Technique: Rotate (pAngle is the angle of one tap)
 //------------------------------------------------------------------------------
 float4 PSRotate(VertexInformation vtx) : TARGET {
 	float  angstep = pAngle * pStepScale.x;
-	float4 final   = pImage.Sample(LinearClampSampler, vtx.uv);
-	float  total   = 1.0;
+	float  total   = path_center();
+	float4 final   = pImage.Sample(LinearClampSampler, vtx.uv) * total;
 
 	[loop] for (int n = 1; n < MAX_TAPS; n++) {
-		float i = float(n);
-		if (i >= pRadius) {
+		float i, w;
+		if (!path_tap(n, i, w)) {
 			break;
 		}
-		float w = weight_at(i);
 		final += (pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, angstep * i))
 			  + pImage.Sample(LinearClampSampler, rotateAround(vtx.uv, pCenter, -angstep * i))) * w;
 		total += w * 2.0;
@@ -96,15 +117,14 @@ technique Rotate {
 float4 PSZoom(VertexInformation vtx) : TARGET {
 	float2 dir   = normalize(vtx.uv - pCenter) * pStepScale * pImageTexel;
 	float  dist  = distance(vtx.uv, pCenter);
-	float4 final = pImage.Sample(LinearClampSampler, vtx.uv);
-	float  total = 1.0;
+	float  total = path_center();
+	float4 final = pImage.Sample(LinearClampSampler, vtx.uv) * total;
 
 	[loop] for (int n = 1; n < MAX_TAPS; n++) {
-		float i = float(n);
-		if (i >= pRadius) {
+		float i, w;
+		if (!path_tap(n, i, w)) {
 			break;
 		}
-		float  w      = weight_at(i);
 		float2 offset = dir * i * dist;
 		final += (pImage.Sample(LinearClampSampler, vtx.uv + offset) + pImage.Sample(LinearClampSampler, vtx.uv - offset)) * w;
 		total += w * 2.0;

@@ -331,21 +331,13 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_rota
 	gs_stencil_function(GS_STENCIL_BOTH, GS_ALWAYS);
 	gs_stencil_op(GS_STENCIL_BOTH, GS_ZERO, GS_ZERO, GS_ZERO);
 
-	effect.get_parameter("pImage").set_texture(_input_texture);
-	effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
-	effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
-	::streamfx::gfx::blur::apply_kernel(effect, ::streamfx::gfx::blur::gaussian_kernel(_size));
-	effect.get_parameter("pAngle").set_float(float(m_angle / _size));
-	effect.get_parameter("pCenter").set_float2(float(m_center.first), float(m_center.second));
-
-	// First Pass
-	{
-		auto op = _rendertarget->render(uint32_t(width), uint32_t(height));
-		gs_ortho(0, 1., 0, 1., 0, 1.);
-		while (gs_effect_loop(effect.get_object(), "Rotate")) {
-			_data->get_gfx_util()->draw_fullscreen_triangle();
-		}
-	}
+	auto common = [&]() {
+		effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
+		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
+		effect.get_parameter("pAngle").set_float(float(m_angle / _size));
+		effect.get_parameter("pCenter").set_float2(float(m_center.first), float(m_center.second));
+	};
+	::streamfx::gfx::blur::render_path(effect, "Rotate", ::streamfx::gfx::blur::gaussian_kernel(_size), _input_texture, _rendertarget2, _rendertarget, common);
 
 	gs_blend_state_pop();
 
@@ -410,21 +402,12 @@ std::shared_ptr<::streamfx::obs::gs::texture> streamfx::gfx::blur::gaussian_zoom
 	gs_stencil_function(GS_STENCIL_BOTH, GS_ALWAYS);
 	gs_stencil_op(GS_STENCIL_BOTH, GS_ZERO, GS_ZERO, GS_ZERO);
 
-	effect.get_parameter("pImage").set_texture(_input_texture);
-	effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
-	effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
-	// The zoom blur always used `size` taps of a Gaussian with sigma `size`.
-	::streamfx::gfx::blur::apply_kernel(effect, {float(_size), float(_size)});
-	effect.get_parameter("pCenter").set_float2(float(m_center.first), float(m_center.second));
-
-	// First Pass
-	{
-		auto op = _rendertarget->render(uint32_t(width), uint32_t(height));
-		gs_ortho(0, 1., 0, 1., 0, 1.);
-		while (gs_effect_loop(effect.get_object(), "Zoom")) {
-			_data->get_gfx_util()->draw_fullscreen_triangle();
-		}
-	}
+	auto common = [&]() {
+		effect.get_parameter("pImageTexel").set_float2(float(1.f / width), float(1.f / height));
+		effect.get_parameter("pStepScale").set_float2(float(_step_scale.first), float(_step_scale.second));
+		effect.get_parameter("pCenter").set_float2(float(m_center.first), float(m_center.second));
+	};
+	::streamfx::gfx::blur::render_path(effect, "Zoom", {float(_size), float(_size)}, _input_texture, _rendertarget2, _rendertarget, common);
 
 	gs_blend_state_pop();
 

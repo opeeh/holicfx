@@ -447,6 +447,13 @@ int main(int argc, char **argv)
 					std::string("{\"Filter.Blur.Type\":\"") + t +
 						"\",\"Filter.Blur.SubType\":\"directional\",\"Filter.Blur.Angle\":30,"
 						"\"Filter.Blur.Size\":" + sz + "}"});
+	// Rotational and Zoom: up to 0.9.0 one pass with every tap; since 0.9.1 two shorter passes above 24 taps.
+	for (const char *t : {"box", "gaussian"})
+		for (const char *sub : {"rotational", "zoom"})
+			for (const char *sz : {"16", "64", "256"})
+				cfgs.push_back({std::string("blur ") + t + " " + sub + " " + sz + "px", "streamfx-filter-blur",
+						std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"" + sub +
+							"\",\"Filter.Blur.Angle\":10,\"Filter.Blur.Size\":" + sz + "}"});
 	for (int lv : {1, 4, 8, 16})
 		cfgs.push_back({"blur dual_filtering " + std::to_string(lv) + " lvl", "streamfx-filter-blur",
 				"{\"Filter.Blur.Type\":\"dual_filtering\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" +
@@ -464,6 +471,10 @@ int main(int argc, char **argv)
 				"{\"Filter.SDFEffects.Shadow.Outer\":true,\"Filter.SDFEffects.Shadow.Outer.Range.Maximum\":" + ws +
 					",\"Filter.SDFEffects.Shadow.Outer.Color\":4278190080}"});
 	}
+	// 3D Transform: since 0.9.1 the output target and the mip-mapped texture come from a shared pool
+	cfgs.push_back({"transform perspective rot 30", "streamfx-filter-transform", "{\"Camera.Mode\":1,\"Rotation.Y\":30.0}"});
+	cfgs.push_back({"transform mipmapping scale 50%", "streamfx-filter-transform",
+			"{\"Camera.Mode\":0,\"Scale.X\":50.0,\"Scale.Y\":50.0,\"Mipmapping\":true}"});
 	cfgs.push_back({"sdf glow+outline+shadow 16px", "streamfx-filter-sdf-effects",
 			"{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,"
 			"\"Filter.SDFEffects.Glow.Outer.Sharpness\":0,\"Filter.SDFEffects.Outline\":true,"
@@ -475,6 +486,10 @@ int main(int argc, char **argv)
 			"{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":16,"
 			"\"Filter.SDFEffects.Glow.Outer.Sharpness\":0}",
 			true});
+
+	// HOLICFX_ONLY=<text>: measure only the configurations whose name contains the text.
+	if (const char *only = getenv("HOLICFX_ONLY"); only && *only)
+		cfgs.erase(std::remove_if(cfgs.begin(), cfgs.end(), [&](const cfg_t &c) { return c.name.find(only) == std::string::npos; }), cfgs.end());
 
 	FILE *csv = fopen(argv[5], "w");
 	if (!csv)
