@@ -2,8 +2,7 @@
 
 **Video effects plugin for OBS Studio 33** — blur, glow and shadow, color grading, custom shaders, 3D transforms.
 
-HolicFX adds video filters to sources and scenes in OBS Studio. It exists so the effects known from StreamFX keep working in
-current OBS 33 builds.
+HolicFX adds video filters to sources and scenes in OBS Studio. It brings the effects known from StreamFX to current OBS 33 builds.
 
 ## What's included
 
@@ -17,18 +16,37 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 - **Source Mirror**: mirrors another source.
 - **Dynamic Mask**: masks driven by another source.
 
+## Install
+
+1. Download `holicfx-0.9.0-windows-x64-obs33.zip` from [Releases](https://github.com/opeeh/holicfx/releases).
+2. Close OBS, extract the archive and double-click `install.bat`.
+3. Start OBS, right-click a source, choose **Filters** and add an effect from **Effect Filters**.
+
+Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up your scene collection before first use.
+
 ## Status
 
-Release candidate 1.0.0, Windows x64 only. Built and checked against OBS **33.0.3** (Direct3D 11, GTX 1650 and GTX 1080 Ti):
+**0.9.0 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
+(GeForce GTX 1650 and GTX 1080 Ti;
+performance also measured on an RTX 4070 SUPER).
 
-- `test/weryfikacja-filtrow.cpp`: 43 pixel-level checks of every filter's output plus StreamFX 0.12 / 0.10 settings
-  compatibility (old and new setting formats must render identically).
-- `test/soak.cpp`: 10-minute soak with all filters, 1500 create/destroy cycles and resizes; no errors, no hangs, no memory or
-  VRAM growth in steady state.
-- `pakiet/`: release archive builder and installer with SHA256 verification.
+- Every filter is checked at the pixel level (43 checks), including StreamFX 0.10 / 0.12 settings compatibility.
+- A 10-minute soak test with all filters, 1500 create/destroy cycles and resizes shows no errors, hangs or memory growth.
+- Blur, SDF Effects, Color Grade and 3D Transform were checked in a real OBS 33.0.3 window.
 
-Not verified: looks in the OBS GUI beyond the load check (manual checklist in the release notes), other OBS versions, other
-platforms. Known cost: SDF Effects needs about 6 ms per frame at 1080p on a GTX 1650 regardless of width.
+Known limitations:
+
+- **SDF Effects is heavy on entry-level GPUs**: about 6 ms per frame for a full 1080p source on a GTX 1650 (about 1 ms on an
+  RTX 4070 SUPER), regardless of the glow width. Smaller sources cost proportionally less.
+- Large Gaussian and Box blurs (32 px and more) cost 1 to 3 ms per frame on a GTX 1080 Ti.
+- Not tested: other OBS versions, AMD and Intel GPUs, OpenGL, macOS and Linux.
+
+Making SDF Effects and the large blurs faster is the goal for 1.0. See [CHANGELOG.md](CHANGELOG.md).
+
+## Reporting a problem
+
+Open an [issue](https://github.com/opeeh/holicfx/issues/new/choose) and attach your OBS log
+(**Help → Log Files → Upload Current Log File** in OBS).
 
 ## Building
 

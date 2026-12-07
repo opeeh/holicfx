@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work or looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The OBS log is the most useful thing you can attach.
+  - type: input
+    id: version
+    attributes:
+      label: HolicFX version
+      description: From the OBS log, the line "[HolicFX] Loaded Version ...".
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: input
+    id: obs
+    attributes:
+      label: OBS version
+      placeholder: "33.0.3"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      placeholder: "GeForce GTX 1650"
+    validations:
+      required: true
+  - type: dropdown
+    id: filter
+    attributes:
+      label: Which filter?
+      options:
+        - Blur
+        - SDF Effects
+        - Color Grade
+        - Shader
+        - 3D Transform
+        - Source Mirror
+        - Dynamic Mask
+        - Installation / loading
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Steps to reproduce help a lot. Screenshots are welcome.
+    validations:
+      required: true
+  - type: input
+    id: log
+    attributes:
+      label: OBS log URL
+      description: In OBS, Help → Log Files → Upload Current Log File, then paste the link here.
+    validations:
+      required: true

@@ -1,26 +1,27 @@
-# Budowanie HolicFX (Windows x64)
+# Building HolicFX (Windows x64)
 
-Wymagania: Windows 10/11, Visual Studio 2022 (lub Build Tools) z C++, CMake 3.28+ (wymóg OBS 33), Windows SDK 10.0.20348 lub nowszy, Git, dostęp do internetu
-(skrypty OBS pobierają własne zależności przy pierwszej konfiguracji).
+Requirements: Windows 10/11, Visual Studio 2022 (or Build Tools) with C++, CMake 3.28 or newer (required by OBS 33),
+Windows SDK 10.0.20348 or newer, Git and an internet connection (the OBS scripts download their own dependencies on the
+first configure).
 
-Wszystkie polecenia w PowerShell. `<R>` to katalog, do którego sklonujesz repozytorium.
+All commands are for PowerShell. `<R>` is the folder you clone the repository into.
 
-## 1. Pobranie
+## 1. Get the source
 
 ```powershell
-git clone https://github.com/<konto>/holicfx.git <R>
+git clone https://github.com/opeeh/holicfx.git <R>
 git -C <R> submodule update --init third-party/obs-studio third-party/nlohmann-json
 ```
 
-## 2. Łatka OBS (libobs bez interfejsu)
+## 2. Patch OBS (libobs without the UI)
 
-OBS 33.0.3 jest budowany tylko jako libobs (bez Qt i wtyczek). Łatka wyłącza resztę:
+OBS 33.0.3 is built as libobs only (no Qt, no plugins). The patch turns the rest off:
 
 ```powershell
 git -C <R>\third-party\obs-studio apply <R>\patches\obs-studio-33-libobs-bez-ui.patch
 ```
 
-## 3. libobs
+## 3. Build libobs
 
 ```powershell
 cmake -S <R>\third-party\obs-studio -B <R>\third-party\obs-studio\build_x64 -G "Visual Studio 17 2022" -A x64 `
@@ -29,30 +30,38 @@ cmake -S <R>\third-party\obs-studio -B <R>\third-party\obs-studio\build_x64 -G "
 cmake --build <R>\third-party\obs-studio\build_x64 --config RelWithDebInfo --target libobs libobs-d3d11
 ```
 
-Oczekiwany wynik: `<R>\third-party\obs-studio\build_x64\libobs\RelWithDebInfo\obs.dll` i `obs.lib`.
+Expected result: `<R>\third-party\obs-studio\build_x64\libobs\RelWithDebInfo\obs.dll` and `obs.lib`.
 
-## 4. Wtyczka
+## 4. Build the plugin
 
 ```powershell
 cmake -S <R> -B <R>\build -G "Visual Studio 17 2022" -A x64
 cmake --build <R>\build --config RelWithDebInfo
 ```
 
-Wynik: `<R>\build\dist\obs-plugins\64bit\holicfx.dll` oraz `<R>\build\dist\data\obs-plugins\holicfx\`.
-Instalacja w OBS 33 (nowy układ wtyczek, bez ostrzeżenia o „starym miejscu”): utwórz `C:\ProgramData\obs-studio\plugins\holicfx\`,
-skopiuj `holicfx.dll` do `...\holicfx\bin\64bit\`, a zawartość `dist\data\obs-plugins\holicfx\` do `...\holicfx\data\`.
-Zamknij OBS przed kopiowaniem. Wersja portable OBS tego katalogu nie czyta; tam użyj `obs-plugins\64bit\` i `data\obs-plugins\holicfx\`.
-Wtyczka jest budowana i sprawdzona na OBS 33.0.3; inne wersje OBS nie były testowane.
+Result: `<R>\build\dist\obs-plugins\64bit\holicfx.dll` and `<R>\build\dist\data\obs-plugins\holicfx\`.
 
-## 5. Test bez okna
+To install a local build in OBS 33 (the new plugin layout, no "legacy location" warning): close OBS, create
+`C:\ProgramData\obs-studio\plugins\holicfx\`, copy `holicfx.dll` to `...\holicfx\bin\64bit\` and the contents of
+`dist\data\obs-plugins\holicfx\` to `...\holicfx\data\`. Portable OBS does not read that folder; use `obs-plugins\64bit\`
+and `data\obs-plugins\holicfx\` there.
 
-Skopiuj `<R>\build\RelWithDebInfo\holicfx-test.exe` do katalogu z `obs.dll` i `libobs-d3d11.dll` (`<R>\third-party\obs-studio\build_x64\rundir\RelWithDebInfo\bin\64bit\`),
-bo libobs ładuje moduł graficzny z katalogu programu. Katalog zależności OBS (`<R>\third-party\obs-studio\.deps\obs-deps-*-x64\bin`)
-musi być w `PATH`. Potem, z tego katalogu:
+To build the release archive with the installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File <R>\pakiet\zbuduj-pakiet.ps1 -Wersja 0.9.0
+```
+
+## 5. Headless tests
+
+Copy the test programs from `<R>\build\RelWithDebInfo\` (`holicfx-test.exe`, `holicfx-weryfikacja.exe`, `holicfx-soak.exe`)
+to the folder with `obs.dll` and `libobs-d3d11.dll` (`<R>\third-party\obs-studio\build_x64\rundir\RelWithDebInfo\bin\64bit\`),
+because libobs loads its graphics module from the program folder. The OBS dependency folder
+(`<R>\third-party\obs-studio\.deps\obs-deps-*-x64\bin`) must be on `PATH`. Then, from that folder:
 
 ```powershell
 .\holicfx-test.exe <R>\build\dist\obs-plugins\64bit\holicfx.dll <R>\build\dist\data\obs-plugins\holicfx <R>\third-party\obs-studio\build_x64\rundir\RelWithDebInfo\data\libobs
 ```
 
-Test ładuje libobs i `holicfx.dll`, tworzy każdy filtr osobno i wszystkie naraz, renderuje klatki (Direct3D 11) i kończy się
-kodem 0 przy powodzeniu (ostatnia linia: `Koniec. Bledy w logu: 0`). Szczegóły: nagłówek `test/test-ladowania.cpp`.
+The load test loads libobs and `holicfx.dll`, creates every filter on its own and all of them at once, renders frames with
+Direct3D 11 and exits with code 0 on success. See the header of each file in `test/` for its arguments.
