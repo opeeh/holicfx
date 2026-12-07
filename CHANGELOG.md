@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 (pre-release)
 
-Version 0.9.1. No settings migration: existing scenes keep their values and look the same.
+Faster SDF Effects and blurs, a lighter 3D Transform, and shaders with several passes, HDR and sound input.
+No settings migration: existing scenes keep their values and look the same.
 
 ### Changed
 - SDF Effects computes its distance field with Jump Flooding: about log2(range) passes per frame (8 for 256 px), where the
@@ -48,7 +49,7 @@ Version 0.9.1. No settings migration: existing scenes keep their values and look
 ### Known limitations
 - SDF Effects costs more as the widest enabled effect grows: on a GTX 1080 Ti at 1080p about 0.4 ms at 4 px, 0.66 ms at
   16 px, 0.78 ms at 64 px and 0.87 ms at 256 px (0.9.0: 1.6 ms for any width, but wide effects needed many frames to
-  appear).
+  appear). On a GTX 1650 a 256 px glow on a full 1080p source takes about 3.0 ms (0.9.0: 5.8 ms).
 - Windows x64 and Direct3D 11 only. Tested on OBS 33.0.3 with NVIDIA GPUs only.
 
 ## 0.9.0 (pre-release)

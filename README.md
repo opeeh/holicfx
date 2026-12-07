@@ -109,7 +109,7 @@ To read one band: `AudioSpectrum.Sample(point_sampler, float2((band + 0.5) / Aud
 
 ## Install
 
-1. Download `holicfx-0.9.0-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
+1. Download `holicfx-0.9.1-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
 2. Close OBS and run the installer. No administrator rights are needed.
 3. Start OBS, right-click a source, choose **Filters** and add an effect from **Effect Filters**.
 
@@ -122,7 +122,7 @@ Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up yo
 
 ## Status
 
-**0.9.0 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
+**0.9.1 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
 (GeForce GTX 1650 and GTX 1080 Ti;
 performance also measured on an RTX 4070 SUPER).
 
@@ -132,12 +132,12 @@ performance also measured on an RTX 4070 SUPER).
 
 Known limitations:
 
-- **SDF Effects is heavy on entry-level GPUs**: about 6 ms per frame for a full 1080p source on a GTX 1650 (about 1 ms on an
-  RTX 4070 SUPER), regardless of the glow width. Smaller sources cost proportionally less.
-- Large Gaussian and Box blurs (32 px and more) cost 1 to 3 ms per frame on a GTX 1080 Ti.
+- **SDF Effects is the heaviest filter on entry-level GPUs**: a 256 px glow on a full 1080p source takes about 3 ms per
+  frame on a GTX 1650 (under 1 ms on a GTX 1080 Ti). Narrower effects and smaller sources cost less.
+- Rotational and Zoom blurs at 256 px take about 2 ms per frame on a GTX 1650.
 - Not tested: other OBS versions, AMD and Intel GPUs, OpenGL, macOS and Linux.
 
-Making SDF Effects and the large blurs faster is the goal for 1.0. See [CHANGELOG.md](CHANGELOG.md).
+Version 1.0 will match the filters of the current StreamFX. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Reporting a problem
 
