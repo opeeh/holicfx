@@ -65,3 +65,6 @@ because libobs loads its graphics module from the program folder. The OBS depend
 
 The load test loads libobs and `holicfx.dll`, creates every filter on its own and all of them at once, renders frames with
 Direct3D 11 and exits with code 0 on success. See the header of each file in `test/` for its arguments.
+
+The README images come from `holicfx-showcase.exe` (same arguments as above, then `<R>\test\showcase.effect` and an
+output folder) followed by `python <R>\docs\images\make-images.py <output folder>` (needs Pillow).

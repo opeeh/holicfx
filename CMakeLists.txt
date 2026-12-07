@@ -105,3 +105,9 @@ add_executable(holicfx-soak test/soak.cpp)
 target_link_libraries(holicfx-soak PRIVATE OBS::libobs dxgi d3d11)
 target_compile_definitions(holicfx-soak PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
 target_compile_options(holicfx-soak PRIVATE /utf-8)
+
+# --- README demo images (test/showcase.cpp, docs/images/make-images.py) ---
+add_executable(holicfx-showcase test/showcase.cpp)
+target_link_libraries(holicfx-showcase PRIVATE OBS::libobs)
+target_compile_definitions(holicfx-showcase PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN)
+target_compile_options(holicfx-showcase PRIVATE /utf-8)

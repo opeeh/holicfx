@@ -1,0 +1,132 @@
+// HolicFX - procedural demo images for the README screenshots (test/showcase.cpp).
+// Technique "Scene": an opaque synthwave landscape (sky, sun, mountains, grid floor), 1920x1080.
+// Technique "Logo": a play-button emblem on a transparent background, for SDF Effects.
+// Output is premultiplied alpha.
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform float4 ViewSize<
+	bool automatic = true;
+>;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float hash21(float2 p)
+{
+	return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float4 PSScene(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float2 px = uv * float2(1920.0, 1080.0);
+
+	// sky: deep indigo at the top, warm orange at the horizon
+	float h = saturate(uv.y / 0.62);
+	float3 col = lerp(float3(0.07, 0.05, 0.20), float3(0.55, 0.18, 0.45), smoothstep(0.0, 0.7, h));
+	col = lerp(col, float3(1.00, 0.55, 0.30), smoothstep(0.55, 1.0, h));
+
+	// stars
+	float2 cell = floor(px / 6.0);
+	float star = step(0.9965, hash21(cell)) * (1.0 - smoothstep(0.15, 0.45, uv.y));
+	col += star * float3(0.9, 0.9, 1.0);
+
+	// sun with retro stripes and a soft glow
+	float2 sc = float2(1180.0, 560.0);
+	float d = distance(px, sc);
+	float sun = 1.0 - smoothstep(205.0, 208.0, d);
+	float stripes = step(0.5, frac((px.y - 470.0) / 26.0)) * step(470.0, px.y);
+	sun *= 1.0 - stripes * smoothstep(470.0, 560.0, px.y);
+	float3 sun_col = lerp(float3(1.0, 0.92, 0.55), float3(1.0, 0.35, 0.45), saturate((px.y - 360.0) / 400.0));
+	col += float3(1.0, 0.45, 0.35) * 0.35 * exp(-max(d - 200.0, 0.0) / 120.0);
+	col = lerp(col, sun_col, sun);
+
+	// mountains: back and front ranges
+	float x = uv.x;
+	float back = 0.60 + 0.055 * sin(x * 9.0 + 0.5) + 0.03 * sin(x * 23.0 + 1.0) + 0.012 * sin(x * 61.0);
+	float front = 0.70 + 0.045 * sin(x * 6.0 + 2.0) + 0.02 * sin(x * 31.0) + 0.008 * sin(x * 97.0 + 3.0);
+	col = lerp(col, float3(0.30, 0.12, 0.38), smoothstep(back - 0.002, back + 0.002, uv.y));
+	col = lerp(col, float3(0.13, 0.06, 0.22), smoothstep(front - 0.002, front + 0.002, uv.y));
+
+	// floor: perspective grid
+	if (uv.y > 0.80) {
+		float t = uv.y - 0.78;
+		float z = 0.08 / t;
+		float gx = (uv.x - 0.5) * z * 14.0;
+		float gz = z * 6.0;
+		float lx = abs(frac(gx) - 0.5);
+		float lz = abs(frac(gz) - 0.5);
+		float wx = 0.5 - 0.06 / max(z, 0.2);
+		float wz = 0.5 - 0.05 / max(z, 0.2);
+		float grid_line = max(smoothstep(wx, 0.5, lx), smoothstep(wz, 0.5, lz));
+		float3 floor_col = float3(0.05, 0.02, 0.10);
+		floor_col = lerp(floor_col, float3(1.0, 0.25, 0.75), grid_line * saturate(1.2 - z * 0.15));
+		col = floor_col + float3(0.25, 0.08, 0.25) * exp(-t * 18.0);
+	}
+
+	return float4(saturate(col), 1.0);
+}
+
+// signed distance to the line through a and b (positive on the left side)
+float edge(float2 p, float2 a, float2 b)
+{
+	float2 e = b - a;
+	float2 n = normalize(float2(-e.y, e.x));
+	return dot(p - a, n);
+}
+
+float4 PSLogo(VertData v_in) : TARGET
+{
+	float2 px = v_in.uv * float2(1920.0, 1080.0);
+	float2 c = float2(960.0, 540.0);
+	float d = distance(px, c);
+
+	// ring: outer radius 250, inner radius 190
+	float ring = (1.0 - smoothstep(249.0, 251.0, d)) * smoothstep(189.0, 191.0, d);
+
+	// play triangle pointing right
+	float2 a = float2(895.0, 420.0);
+	float2 b = float2(895.0, 660.0);
+	float2 t = float2(1100.0, 540.0);
+	float e1 = edge(px, b, a);
+	float e2 = edge(px, t, b);
+	float e3 = edge(px, a, t);
+	// works for either winding order
+	float inside = max(min(min(e1, e2), e3), min(min(-e1, -e2), -e3));
+	float tri = smoothstep(-1.0, 1.0, inside);
+
+	float alpha = saturate(ring + tri);
+	float3 grad = lerp(float3(1.00, 0.30, 0.55), float3(1.00, 0.65, 0.20), saturate((px.x - 700.0 + (px.y - 300.0) * 0.5) / 560.0));
+	return float4(grad * alpha, alpha);
+}
+
+technique Scene
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSScene(v_in);
+	}
+}
+
+technique Logo
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSLogo(v_in);
+	}
+}

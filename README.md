@@ -16,6 +16,15 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 - **Source Mirror**: mirrors another source.
 - **Dynamic Mask**: masks driven by another source.
 
+## Examples
+
+All images are rendered by HolicFX itself from a procedural test scene (`test/showcase.cpp`).
+
+![Blur](docs/images/blur.png)
+![SDF Effects](docs/images/sdf-effects.png)
+![Color Grade](docs/images/color-grade.png)
+![3D Transform](docs/images/3d-transform.png)
+
 ## Install
 
 1. Download `holicfx-0.9.0-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
