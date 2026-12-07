@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased (Version 0.9.3)
+
+Impulse: stream events (a donation, a raid, a sub) can trigger effects in OBS from outside, for example from a
+Streamer.bot action. No settings migration: existing scenes look the same.
+
+### Added
+- **Impulse** channels. An impulse has a channel name (`donate`, `raid`, `sub`...), a strength from 0 to 2 (default 1)
+  and a duration from 100 to 5000 ms (default 1000). A new impulse on a channel restarts it. Every filter and shader
+  listening to the channel reacts, in every scene, with nothing to set up per scene.
+- obs-websocket vendor **`holicfx`** with the request **`impuls`**: `CallVendorRequest` with
+  `{"kanal": "donate", "sila": 1.5, "czas_ms": 2000}` (English keys `channel`, `strength`, `duration_ms` work too).
+  The response echoes the values used, or `"ok": false` and an `error` text. obs-websocket is optional: the plugin talks
+  to it only through the libobs proc handler, so without it HolicFX loads as before and logs one line.
+- libobs procedure **`holicfx_impuls(in string kanal, in float sila, in int czas_ms, out bool ok)`** on the global proc
+  handler, for scripts and other plugins.
+- **Reaction** filter (`streamfx-filter-reaction`, written for HolicFX). Listens to one or more channels (`*` for all)
+  and, for the length of an impulse, shakes the source (amplitude in px, frequency, rotation), pulls the red and blue
+  channels apart and flashes it in a chosen color, fading with a Smooth, Linear or Hold curve. All instances on a channel
+  move the same way. Without an impulse the filter is skipped, so it costs nothing. A **Test impulse** button in its
+  settings triggers its channels (strength 1, 1.5 s) without Streamer.bot.
+- **Shader**: a `float` uniform with a `kanal` (or `channel`) annotation, for example
+  `uniform float Impulse<string kanal="donate";>;`, gets the impulse of that channel every frame: strength times the
+  remaining part of the impulse, from 1 down to 0 (capped at 1). It is not shown as a setting. Several channels can be
+  listed, separated by commas.
+- Example shader `impulse-punch.effect`: a short zoom and glowing edges on `donate`, twice as strong on `raid`.
+- 16 new checks in `test/verify-filters.cpp`: the image before, during and after an impulse for shake, color
+  split and flash, strength 0, an impulse on another channel, four instances in one scene, a channel list, the shader
+  value and the example shader.
+
+### Known limitations
+- The shake moves the image inside the source's own size: the part moved past the edge is cut off and the uncovered
+  part is transparent.
+- An impulse value is the same for every filter on the channel; there is no queue (a second donation during the first
+  restarts the effect).
+
 ## Unreleased (Version 0.9.2)
 
 Mirror Point: a copy of the image from any place in the filter chain. No settings migration: existing scenes look the

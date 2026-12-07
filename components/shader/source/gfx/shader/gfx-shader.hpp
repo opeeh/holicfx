@@ -55,6 +55,9 @@ namespace streamfx::gfx {
 			uintmax_t                       _shader_file_sz;
 			float                         _shader_file_tick;
 			shader_param_map_t              _shader_params;
+			// HolicFX 0.9.3: float parameters with a `kanal` (or `channel`) annotation, filled each frame with
+			// the impulse level of those channels (0..1), see impulse.hpp.
+			std::vector<std::pair<streamfx::obs::gs::effect_parameter, std::vector<std::string>>> _impulse_params;
 
 			// Options
 			size_type _width_type;

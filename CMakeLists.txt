@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(OBS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third-party/obs-studio" CACHE PATH "OBS Studio source")
 set(OBS_BUILD_DIR "${OBS_SOURCE_DIR}/build_x64" CACHE PATH "libobs build folder")
-set(HOLICFX_COMPONENTS blur color-grade dynamic-mask mirror sdf-effects shader transform)
+set(HOLICFX_COMPONENTS blur color-grade dynamic-mask mirror reaction sdf-effects shader transform)
 
 # --- libobs (built from OBS_SOURCE_DIR) ---
 add_library(OBS::libobs SHARED IMPORTED)

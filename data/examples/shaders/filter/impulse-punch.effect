@@ -1,0 +1,96 @@
+// HolicFX example shader (2026): punch on a stream event. Part of HolicFX, GPL-2.0.
+//
+// Reacts to impulses (see README, "Impulse and Reaction"): on "donate" the picture punches in
+// (a short zoom) and its edges light up in the glow color; on "raid" the same, twice as strong.
+// Without an impulse the picture is unchanged.
+//
+// `uniform float X<string kanal="...";>;` is filled by HolicFX with the impulse of that channel:
+// 1 when it starts (times the strength, up to 1), falling to 0 over its duration. Change the
+// channel names below to react to other events (sub, gift, follow...).
+
+uniform float4x4 ViewProj<
+	bool automatic = true;
+>;
+
+uniform texture2d InputA<
+	bool automatic = true;
+>;
+
+uniform float Donate<
+	string kanal = "donate";
+>;
+
+uniform float Raid<
+	string kanal = "raid";
+>;
+
+uniform float _00_Zoom<
+	string name = "Zoom (%)";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 30.;
+	float step = 0.5;
+	float scale = 0.01;
+> = 8.;
+
+uniform float4 _01_Color<
+	string name = "Glow color";
+	string field_type = "slider";
+	float4 minimum = {0., 0., 0., 0.};
+	float4 maximum = {100., 100., 100., 100.};
+	float4 step = {1., 1., 1., 1.};
+	float4 scale = {0.01, 0.01, 0.01, 0.01};
+> = {100., 85., 20., 100.};
+
+uniform float _02_Glow<
+	string name = "Edge glow";
+	string field_type = "slider";
+	float minimum = 0.;
+	float maximum = 100.;
+	float step = 1.;
+	float scale = 0.01;
+> = 60.;
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+sampler_state def_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+
+float4 PSPunch(VertData v) : TARGET
+{
+	// The stronger of the two events; raid counts double.
+	float k = saturate(max(Donate, Raid * 2.0));
+
+	// Fast in, slow out: square the falling value.
+	float e = k * k;
+
+	float2 uv = (v.uv - 0.5) / (1.0 + _00_Zoom * e) + 0.5;
+	float4 c  = InputA.Sample(def_sampler, uv);
+
+	// Glow towards the edges of the picture.
+	float2 d    = abs(v.uv - 0.5) * 2.0;
+	float  edge = smoothstep(0.55, 1.0, max(d.x, d.y));
+	c.rgb = lerp(c.rgb, _01_Color.rgb * c.a, saturate(edge * _02_Glow * e));
+	return c;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSPunch(v);
+	}
+}

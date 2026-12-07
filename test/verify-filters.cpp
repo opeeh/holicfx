@@ -1,6 +1,6 @@
 // HolicFX: filter correctness verification without the OBS window (K3).
 //
-// For each of the 7 components: creates an instance, renders >= 300 frames (Direct3D 11),
+// For each of the 8 components: creates an instance, renders >= 300 frames (Direct3D 11),
 // reads the result back from the GPU and checks an objective image property, not just
 // "does not crash". Test background: a Shader source using test/shape.effect (circle centered
 // at 960x540, radius 300 px; rectangle 200..700 x 700..950; 32 px checkerboard; rest transparent).
@@ -1275,6 +1275,271 @@ int main(int argc, char **argv)
 			obs_source_release(tpt);
 			obs_source_remove(tone);
 			obs_source_release(tone);
+		}
+	}
+
+	// --- REACTION and IMPULSE (HolicFX 0.9.3) ---
+	// Impulses come through the libobs procedure "holicfx_impuls" (the obs-websocket vendor request
+	// calls the same registry). Every case: the image before the impulse and after it has ended equals
+	// the bare source (the filter is skipped), and during it the effect is visible.
+	if (section_enabled("reaction")) {
+		auto send_impulse = [](const char *ch, double strength, long long ms) {
+			calldata_t cd;
+			calldata_init(&cd);
+			calldata_set_string(&cd, "kanal", ch);
+			calldata_set_float(&cd, "sila", strength);
+			calldata_set_int(&cd, "czas_ms", ms);
+			bool called = proc_handler_call(obs_get_proc_handler(), "holicfx_impuls", &cd);
+			bool ok = called && calldata_bool(&cd, "ok");
+			calldata_free(&cd);
+			return ok;
+		};
+		auto test_file = [](const char *name) {
+			std::string p = g_shape_path;
+			size_t cut = p.find_last_of("\\/");
+			p = (cut == std::string::npos ? std::string() : p.substr(0, cut + 1)) + name;
+			for (char &c : p)
+				if (c == '\\')
+					c = '/';
+			return p;
+		};
+		struct run_t {
+			bool ok = false;
+			frame_t before, during, during_prev, after;
+		};
+		// Shape + one filter: 60 frames before, an impulse of 5 s and 40 frames during it, then a
+		// 100 ms impulse that replaces it and 60 frames after its end.
+		auto impulse_run = [&](const char *filter_id, const std::string &json, const char *channel, double strength) {
+			run_t r;
+			out("# impulse: %s %s, channel %s, strength %.2f", filter_id, json.c_str(), channel, strength);
+			obs_source_t *base = make_shape("hfx-impulse-base", false);
+			obs_data_t *s = obs_data_create_from_json(json.c_str());
+			obs_source_t *flt = obs_source_create_private(filter_id, "hfx-impulse", s);
+			obs_data_release(s);
+			if (!base || !flt) {
+				out("[ERROR] cannot create the source or %s", filter_id);
+				g_errors++;
+				if (flt)
+					obs_source_release(flt);
+				release_src(base);
+				return r;
+			}
+			obs_source_filter_add(base, flt);
+			int keep = g_target;
+			g_target = 60;
+			bool ok = render_frames(base, r.before);
+			g_target = 40;
+			ok = ok && send_impulse(channel, strength, 5000) && render_frames(base, r.during, &r.during_prev);
+			g_target = 60;
+			ok = ok && send_impulse(channel, strength, 100) && render_frames(base, r.after);
+			g_target = keep;
+			obs_source_filter_remove(base, flt);
+			obs_source_release(flt);
+			release_src(base);
+			r.ok = ok;
+			return r;
+		};
+		auto same_as_ref = [&](const frame_t &f, long &over) {
+			max_diff(ref, f, &over, 0);
+			return over == 0;
+		};
+		// Only one effect on, the rest off; "Hold" keeps full strength during the check.
+		auto reaction_json = [](const char *ch, double amp, double rot, double split, double flash) {
+			char b[512];
+			snprintf(b, sizeof(b),
+				 "{\"Filter.Reaction.Channels\":\"%s\",\"Filter.Reaction.Shake.Amplitude\":%g,\"Filter.Reaction.Shake.Frequency\":3,"
+				 "\"Filter.Reaction.Shake.Rotation\":%g,\"Filter.Reaction.Split\":%g,\"Filter.Reaction.Flash.Strength\":%g,\"Filter.Reaction.Curve\":2}",
+				 ch, amp, rot, split, flash);
+			return std::string(b);
+		};
+		const char *RID = "streamfx-filter-reaction";
+
+		{
+			calldata_t cd;
+			calldata_init(&cd);
+			calldata_set_string(&cd, "kanal", "");
+			bool called = proc_handler_call(obs_get_proc_handler(), "holicfx_impuls", &cd);
+			bool refused = called && !calldata_bool(&cd, "ok");
+			calldata_free(&cd);
+			check("impulse", "procedure holicfx_impuls exists, refuses an empty channel", refused, "called: %s", called ? "yes" : "no");
+		}
+
+		// Shake.
+		run_t r = impulse_run(RID, reaction_json("hfx-shake", 40, 2, 0, 0), "hfx-shake", 1.0);
+		if (r.ok) {
+			long ob = 0, oa = 0, od = 0, odp = 0;
+			check("reaction", "shake: before the impulse = bare source", same_as_ref(r.before, ob), "differing bytes: %ld", ob);
+			max_diff(ref, r.during, &od, 3);
+			max_diff(ref, r.during_prev, &odp, 3);
+			double as = alpha_sum(r.during) / ref_alpha;
+			check("reaction", "shake: during the impulse the image moves", std::max(od, odp) > 1000 && as > 0.97 && as < 1.03,
+			      "bytes >3 different: %ld and %ld (frames 30 apart), alpha sum ratio %.4f", od, odp, as);
+			check("reaction", "shake: after the impulse = bare source", same_as_ref(r.after, oa), "differing bytes: %ld", oa);
+		} else {
+			check("reaction", "shake: renders", false, "no image");
+		}
+
+		// Color split: red comes from 20 px right, blue from 20 px left.
+		r = impulse_run(RID, reaction_json("hfx-split", 0, 0, 20, 0), "hfx-split", 1.0);
+		if (r.ok) {
+			long ob = 0, oa = 0;
+			const uint8_t *p = r.during.at(1270, 540);
+			check("reaction", "split 20 px: blue reaches past the right edge, red does not", p[3] > 0 && p[2] > 20 && p[0] == 0,
+			      "(1270,540) rgba %d %d %d %d (bare source: alpha %d)", p[0], p[1], p[2], p[3], alpha(ref, 1270, 540));
+			p = r.during.at(650, 540);
+			check("reaction", "split 20 px: red reaches past the left edge, blue does not", p[3] > 0 && p[0] > 20 && p[2] == 0,
+			      "(650,540) rgba %d %d %d %d", p[0], p[1], p[2], p[3]);
+			check("reaction", "split: before and after = bare source", same_as_ref(r.before, ob) && same_as_ref(r.after, oa), "differing bytes: %ld before, %ld after",
+			      ob, oa);
+		} else {
+			check("reaction", "split: renders", false, "no image");
+		}
+
+		// Flash: white at 100 % over the shape, the transparent background stays transparent.
+		r = impulse_run(RID, reaction_json("hfx-flash", 0, 0, 0, 100), "hfx-flash", 1.0);
+		if (r.ok) {
+			long ob = 0, oa = 0, n = 0;
+			double m[3];
+			mean_rgb(r.during, m, &n);
+			double as = alpha_sum(r.during) / ref_alpha;
+			check("reaction", "flash 100 % white: shape white, alpha unchanged", m[0] > 250 && m[1] > 250 && m[2] > 250 && std::abs(as - 1.0) < 0.002,
+			      "mean rgb %.1f %.1f %.1f (bare source %.1f %.1f %.1f), alpha sum ratio %.4f", m[0], m[1], m[2], ref_rgb[0], ref_rgb[1], ref_rgb[2], as);
+			check("reaction", "flash: before and after = bare source", same_as_ref(r.before, ob) && same_as_ref(r.after, oa), "differing bytes: %ld before, %ld after",
+			      ob, oa);
+		} else {
+			check("reaction", "flash: renders", false, "no image");
+		}
+
+		// Strength 0: nothing happens (the filter stays skipped).
+		r = impulse_run(RID, reaction_json("hfx-zero", 40, 2, 20, 100), "hfx-zero", 0.0);
+		if (r.ok) {
+			long od = 0;
+			check("reaction", "strength 0: image unchanged during the impulse", same_as_ref(r.during, od), "differing bytes: %ld", od);
+		}
+
+		// No impulse on the filter's channel: an impulse on another channel changes nothing.
+		r = impulse_run(RID, reaction_json("hfx-mine", 40, 2, 20, 100), "hfx-not-mine", 1.0);
+		if (r.ok) {
+			long od = 0;
+			check("reaction", "impulse on another channel: image unchanged", same_as_ref(r.during, od), "differing bytes: %ld", od);
+		}
+
+		// Several instances in one scene: two on channel "hfx-two", one on "hfx-other", one on "*"
+		// (and one with a list of channels). One impulse on "hfx-two" flashes the two and the "*" one.
+		{
+			struct item_t {
+				const char *channels;
+				float x, y;
+				bool expect_flash;
+				obs_source_t *src = nullptr, *flt = nullptr;
+			};
+			std::vector<item_t> items = {{"hfx-two", 0, 0, true}, {"hfx-two", 960, 0, true}, {"hfx-other", 0, 540, false}, {"*", 960, 540, true}};
+			obs_scene_t *scene = obs_scene_create_private("hfx-impulse-scene");
+			obs_source_t *ssrc = obs_scene_get_source(scene);
+			bool made = true;
+			for (auto &it : items) {
+				it.src = make_shape("hfx-impulse-item", false);
+				obs_data_t *s = obs_data_create_from_json(reaction_json(it.channels, 0, 0, 0, 100).c_str());
+				it.flt = obs_source_create_private(RID, "hfx-impulse-item-filter", s);
+				obs_data_release(s);
+				if (!it.src || !it.flt) {
+					made = false;
+					continue;
+				}
+				obs_source_filter_add(it.src, it.flt);
+				obs_sceneitem_t *si = obs_scene_add(scene, it.src);
+				vec2 half, pos;
+				vec2_set(&half, 0.5f, 0.5f);
+				vec2_set(&pos, it.x, it.y);
+				if (si) {
+					obs_sceneitem_set_scale(si, &half);
+					obs_sceneitem_set_pos(si, &pos);
+				} else {
+					made = false;
+				}
+			}
+			obs_source_inc_showing(ssrc);
+			obs_source_inc_active(ssrc);
+			int keep = g_target;
+			g_target = 40;
+			frame_t f;
+			bool ok = made && send_impulse("hfx-two", 1.0, 5000) && render_frames(ssrc, f);
+			g_target = keep;
+			if (ok) {
+				std::string got;
+				bool all = true;
+				for (auto &it : items) {
+					const uint8_t *p = f.at(int(it.x) + 480, int(it.y) + 270);
+					bool white = p[0] > 250 && p[1] > 250 && p[2] > 250;
+					all = all && (white == it.expect_flash);
+					char b[96];
+					snprintf(b, sizeof(b), "%s%s: %s", got.empty() ? "" : ", ", it.channels, white ? "flash" : "no flash");
+					got += b;
+				}
+				check("reaction", "4 instances: one impulse flashes both on its channel and the * one", all, "%s", got.c_str());
+			} else {
+				check("reaction", "4 instances: scene renders", false, "made: %s", made ? "yes" : "no");
+			}
+			send_impulse("hfx-two", 1.0, 100);
+			obs_source_dec_active(ssrc);
+			obs_source_dec_showing(ssrc);
+			obs_scene_release(scene);
+			for (auto &it : items) {
+				if (it.flt) {
+					if (it.src)
+						obs_source_filter_remove(it.src, it.flt);
+					obs_source_release(it.flt);
+				}
+				release_src(it.src);
+			}
+		}
+
+		// A channel list: "nothing, hfx-list" reacts to hfx-list.
+		r = impulse_run(RID, reaction_json("nothing, hfx-list", 0, 0, 0, 100), "hfx-list", 1.0);
+		if (r.ok) {
+			double m[3];
+			mean_rgb(r.during, m);
+			check("reaction", "channel list \"nothing, hfx-list\" reacts to hfx-list", m[0] > 250 && m[1] > 250 && m[2] > 250, "mean rgb %.1f %.1f %.1f", m[0], m[1],
+			      m[2]);
+		}
+
+		// Shader filter: `uniform float Impulse<string kanal="hfx-shader";>;` = strength * (1 - progress).
+		std::string sj = "{\"Shader.Shader.File\":\"" + test_file("shader-impulse.effect") + "\",\"Shader.Shader.Technique\":\"Draw\"}";
+		for (double strength : {1.0, 0.5}) {
+			r = impulse_run("streamfx-filter-shader", sj, "hfx-shader", strength);
+			if (!r.ok) {
+				check("impulse", "shader value: renders", false, "no image");
+				continue;
+			}
+			int b = r.before.at(960, 540)[0], d = r.during.at(960, 540)[0], a = r.after.at(960, 540)[0];
+			// 40 frames at 120 fps after the start of a 5 s impulse: about 0.9 to 0.97 of the strength.
+			int lo = int(strength * 255 * 0.80), hi = int(std::min(1.0, strength) * 255) + 1;
+			char name[96];
+			snprintf(name, sizeof(name), "shader value, strength %.1f: 0 before, %d..%d during, 0 after", strength, lo, hi);
+			check("impulse", name, b == 0 && d >= lo && d <= hi && a == 0, "gray before %d, during %d, after %d", b, d, a);
+		}
+
+		// Example shader impulse-punch.effect (next to posterize.effect): unchanged without an impulse,
+		// zoomed in during a "donate" impulse.
+		{
+			std::string ex = g_posterize_path;
+			size_t cut = ex.find_last_of("\\/");
+			ex = (cut == std::string::npos ? std::string() : ex.substr(0, cut + 1)) + "impulse-punch.effect";
+			for (char &c : ex)
+				if (c == '\\')
+					c = '/';
+			r = impulse_run("streamfx-filter-shader", "{\"Shader.Shader.File\":\"" + ex + "\",\"Shader.Shader.Technique\":\"Draw\"}", "donate", 1.0);
+			if (r.ok) {
+				long ob = 0, od = 0, oa = 0;
+				int mb = int(max_diff(ref, r.before, &ob, 2));
+				max_diff(ref, r.during, &od, 3);
+				int ma = int(max_diff(ref, r.after, &oa, 2));
+				// Zoomed in: the circle's right edge moves out past x=1260.
+				check("impulse", "example impulse-punch: unchanged before and after, zoomed during donate", ob == 0 && oa == 0 && od > 1000 && alpha(r.during, 1275, 540) > 0,
+				      "bytes >2 different before %ld (max %d), after %ld (max %d); >3 during %ld, alpha(1275,540) during %d", ob, mb, oa, ma, od, alpha(r.during, 1275, 540));
+			} else {
+				check("impulse", "example impulse-punch: renders", false, "no image");
+			}
 		}
 	}
 

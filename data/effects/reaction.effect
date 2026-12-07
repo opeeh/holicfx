@@ -1,0 +1,64 @@
+// HolicFX - Reaction filter.
+// Copyright (C) 2026 opeeh
+// Licensed under the GNU General Public License, version 2 or later.
+//
+// Draws the source shaken (moved and rotated around its center), with the red and blue channels
+// pulled apart and mixed towards a flash color. Pixels moved in from outside the source are
+// transparent. The input is premultiplied, like every filter input in OBS.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float2 Size;     // source size, px
+uniform float2 Offset;   // shake, px
+uniform float2 Rotation; // cos(angle), sin(angle)
+uniform float2 Split;    // red and blue offset, px
+uniform float4 Flash;    // rgb, amount 0..1
+
+sampler_state BorderSampler {
+	Filter   = Linear;
+	AddressU = Border;
+	AddressV = Border;
+	BorderColor = 00000000;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v)
+{
+	VertData o;
+	o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	o.uv  = v.uv;
+	return o;
+}
+
+float2 Warp(float2 uv)
+{
+	float2 p = uv * Size - Size * 0.5 - Offset;
+	p = float2(p.x * Rotation.x + p.y * Rotation.y, -p.x * Rotation.y + p.y * Rotation.x);
+	return (p + Size * 0.5) / Size;
+}
+
+float4 PSReaction(VertData v) : TARGET
+{
+	float2 uv = Warp(v.uv);
+	float2 d  = Split / Size;
+	float4 c  = image.Sample(BorderSampler, uv);
+	float4 r  = image.Sample(BorderSampler, uv + d);
+	float4 b  = image.Sample(BorderSampler, uv - d);
+	float4 o  = float4(r.r, c.g, b.b, max(c.a, max(r.a, b.a)));
+	o.rgb = lerp(o.rgb, Flash.rgb * o.a, Flash.a);
+	return o;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v);
+		pixel_shader  = PSReaction(v);
+	}
+}

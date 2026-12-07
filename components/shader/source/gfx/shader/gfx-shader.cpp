@@ -6,6 +6,7 @@
 // Modified for HolicFX in 2026: pass chains, 16-bit float targets, audio input and size/format metadata.
 
 #include "gfx-shader.hpp"
+#include "impulse.hpp"
 #include "obs/gs/gs-helper.hpp"
 #include "obs/obs-tools.hpp"
 #include "plugin.hpp"
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <graphics/effect.h>
 #include <set>
+#include <util/platform.h>
 #include "warning-enable.hpp"
 
 #define ST_I18N "Shader"
@@ -143,6 +145,7 @@ bool streamfx::gfx::shader::shader::load_shader(const std::filesystem::path& fil
 
 			// Clear the shader parameters map and rebuild.
 			_shader_params.clear();
+			_impulse_params.clear();
 			auto etech = _shader.get_technique(_shader_tech);
 			for (std::size_t idx = 0; idx < etech.count_passes(); idx++) {
 				auto pass         = etech.get_pass(idx);
@@ -155,6 +158,21 @@ bool streamfx::gfx::shader::shader::load_shader(const std::filesystem::path& fil
 						auto el_name = el.get_name();
 						if (is_builtin_name(el_name))
 							continue;
+
+						// Impulse value: `uniform float X<string kanal="donate";>;` is set by the plugin.
+						if (el.get_type() == streamfx::obs::gs::effect_parameter::type::Float) {
+							auto anno = el.get_annotation("kanal");
+							if (!anno)
+								anno = el.get_annotation("channel");
+							if (anno && (anno.get_type() == streamfx::obs::gs::effect_parameter::type::String)) {
+								bool known = false;
+								for (auto& ip : _impulse_params)
+									known = known || (ip.first.get_name() == el_name);
+								if (!known)
+									_impulse_params.emplace_back(el, streamfx::impulse::parse_channels(anno.get_default_string()));
+								continue;
+							}
+						}
 						auto fnd     = _shader_params.find(el_name);
 						if (fnd != _shader_params.end())
 							continue;
@@ -499,6 +517,14 @@ void streamfx::gfx::shader::shader::prepare_render()
 	// Assign user parameters
 	for (auto kv : _shader_params) {
 		kv.second->assign();
+	}
+
+	// float X<string kanal="...";>: impulse level of the channels, 0..1.
+	if (!_impulse_params.empty()) {
+		uint64_t now = os_gettime_ns();
+		for (auto& ip : _impulse_params) {
+			ip.first.set_float(streamfx::impulse::level(ip.second, now));
+		}
 	}
 
 	// float4 Time: (Time in Seconds), (Time in Current Second), (Time in Seconds only), (Random Value)

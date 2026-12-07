@@ -8,6 +8,7 @@
 #include "obs/gs/gs-vertexbuffer.hpp"
 
 #include "configuration.hpp"
+#include "impulse.hpp"
 
 #include "warning-disable.hpp"
 #include <windows.h>
@@ -93,7 +94,15 @@ MODULE_EXPORT bool obs_module_load(void)
 	}
 }
 
-MODULE_EXPORT void obs_module_post_load(void) {}
+MODULE_EXPORT void obs_module_post_load(void)
+{
+	// obs-websocket loads in its own obs_module_load, so its API is only there after all modules.
+	try {
+		streamfx::impulse::register_websocket_vendor();
+	} catch (...) {
+		DLOG_ERROR("Registering the obs-websocket vendor failed.");
+	}
+}
 
 MODULE_EXPORT void obs_module_unload(void)
 {

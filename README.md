@@ -18,6 +18,8 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 - **Source Mirror**: shows another source again, after all its filters or from a Mirror Point.
 - **Mirror Point** (from 0.9.2): a filter that copies the image from its place in the filter chain, see below.
 - **Dynamic Mask**: masks driven by another source.
+- **Reaction** (from 0.9.3): shakes, color-splits and flashes a source when a stream event (donation, raid, sub) sends
+  an impulse, for example from Streamer.bot. See [Impulse and Reaction](#impulse-and-reaction).
 
 ## Examples
 
@@ -45,6 +47,7 @@ Settings that work well on stream. Add the filter with right-click on the source
 | Soft background | Game or screen capture behind the camera | **Blur**: Gaussian, Area, Size 24. Large sizes cost about the same as small ones. |
 | Neon logo | Image with a transparent background | **Shader**: `neon-glow.effect`, Radius 24, Intensity 180, Flicker 15. |
 | Picture pulsing to music | Camera, logo or overlay | **Shader**: `audio-pulse.effect`, Audio Source: *Desktop Audio*, React to: Bass, Zoom 6%. |
+| Screen shake on a donation | Game capture, camera or the whole scene (add it as a nested scene) | **Reaction**: Channels `donate`, Amplitude 12, Frequency 14, Rotation 1.5, Color split 6, Flash 25%. Trigger it from Streamer.bot, see below. |
 | Glitch on a scene change | Any source (use as a short filter on a hotkey) | **Shader**: `glitch.effect`, Strength 60, Changes per second 12. |
 
 ## Mirror Point
@@ -73,6 +76,65 @@ Without a point Source Mirror shows the image after all filters, as before, so o
   input stays empty instead.
 - A copy of the source (for example from duplicating a scene with copies of its sources) gets its own point.
 
+## Impulse and Reaction
+
+*From version 0.9.3.* Stream events can trigger effects in OBS. An **impulse** is sent on a named **channel** (for
+example `donate`, `raid`, `sub`, `gift`, `follow`) with a strength (0 to 2, default 1) and a duration (100 to 5000 ms,
+default 1000). Everything that listens to that channel reacts at once, in every scene; nothing has to be set up per
+scene. A new impulse on a channel restarts it.
+
+**Reaction filter.** Add **Reaction** to any source (a game capture, the camera, an overlay, or a nested scene to shake
+everything). In **Channels** enter one or more channels separated by commas, or `*` for all. During an impulse it:
+
+- shakes the source: **Amplitude** in px, **Frequency** (how many times a second it changes direction), **Rotation** in
+  degrees;
+- moves the red and blue channels apart by **Color split** px;
+- mixes the source towards the **Flash** color by **Strength**;
+- fades all of this over the impulse with the **Fade** curve: *Smooth* (fast, then softly), *Linear*, or *Hold, then
+  fade* (full strength until the last 15%).
+
+All values are for strength 1; strength 2 doubles them. Without an impulse the filter is skipped and costs nothing, so
+it can stay on many sources. **Test impulse** in the filter settings sends an impulse (strength 1, 1.5 s) on the
+filter's channels, so you can tune it without a real donation.
+
+**From Streamer.bot.** HolicFX registers the obs-websocket vendor `holicfx` with the request `impuls`. In the action
+for the event (for example *Twitch → Cheer* or a tip service), add the sub-action **OBS → Raw** with:
+
+```json
+{
+  "requestType": "CallVendorRequest",
+  "requestData": {
+    "vendorName": "holicfx",
+    "requestType": "impuls",
+    "requestData": { "kanal": "donate", "sila": 1, "czas_ms": 1500 }
+  }
+}
+```
+
+Use one action per event and change `kanal` (`raid`, `sub`, `gift`, `follow`), `sila` and `czas_ms` to taste.
+Streamer.bot variables work inside the JSON, so a bigger donation can shake harder, for example
+`"sila": %impulseStrength%` set by an earlier sub-action. From a C# sub-action the same call is:
+
+```csharp
+CPH.ObsSendRaw("CallVendorRequest",
+    "{\"vendorName\":\"holicfx\",\"requestType\":\"impuls\",\"requestData\":{\"kanal\":\"raid\",\"sila\":2,\"czas_ms\":3000}}");
+```
+
+The response contains `"ok": true` and the values used (after limiting them to their ranges), or `"ok": false` and an
+`error`. obs-websocket must be enabled in OBS (**Tools → WebSocket Server Settings**); HolicFX also loads without it,
+then only the **Test impulse** button and the libobs procedure `holicfx_impuls` (for scripts) can send impulses.
+The OBS log line `obs-websocket vendor 'holicfx' registered` confirms that the vendor is ready.
+
+**In your own shader.** A `float` uniform with a `kanal` annotation gets the channel's impulse every frame:
+
+```hlsl
+uniform float Impulse<string kanal = "donate";>;   // several: "donate, raid"
+```
+
+It is the strength times the part of the impulse that is left: from 1 at the start down to 0 at the end (capped at 1),
+and 0 without an impulse. It does not appear in the settings. `impulse-punch.effect` in `data\examples\shaders\filter`
+zooms in and lights up the edges on `donate`, twice as strong on `raid`.
+
 ## Writing a shader
 
 A shader is an OBS effect file (`.effect`, HLSL-like). Choose it in the **Shader** filter, source or transition and pick
@@ -93,6 +155,7 @@ Provided automatically when the shader declares them:
 | `texture2d PreviousOutput` | The last frame this shader produced (trails, echoes, counters). |
 | `float4 RenderInfo` | x: 1 when the shader renders in 16-bit float, y: SDR white level in nits, z: 1 when OBS works in HDR. |
 | `texture2d AudioSpectrum`, `float4 AudioLevels`, `float4 AudioInfo` | Sound, see below. |
+| `float X<string kanal = "donate";>` | Impulse of that channel, 1 down to 0, see [Impulse and Reaction](#impulse-and-reaction). |
 
 **Several passes.** When a technique has more than one `pass` and the shader declares `texture2d PassInput`, the passes
 run one after another and each pass reads the result of the previous one through `PassInput` (the first pass reads the
