@@ -11,7 +11,8 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
 - **Blur**: blurs a source.
 - **SDF Effects**: glow, shadow and outline.
 - **Color Grade**: color correction.
-- **Shader**: custom shaders as a filter, a source and a transition.
+- **Shader**: custom shaders as a filter, a source and a transition. Ready-made examples are installed with the plugin
+  in `data\examples\shaders`, for example pixelate (mosaic), rounded corners, CRT, vignette and swirl.
 - **3D Transform**: rotate and move a source in 3D space.
 - **Source Mirror**: mirrors another source.
 - **Dynamic Mask**: masks driven by another source.

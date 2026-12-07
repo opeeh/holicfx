@@ -8,6 +8,8 @@ First public release of HolicFX, a fork of the last public StreamFX source (0.12
 - Video filters: Blur, SDF Effects (glow, shadow, outline), Color Grade, Shader (filter, source and transition),
   3D Transform, Source Mirror and Dynamic Mask.
 - Filter IDs and settings keys are the same as in StreamFX 0.12, so scenes made with StreamFX can find their filters.
+- New example shader `examples/shaders/filter/pixelate.effect`: a square mosaic set by Columns and Rows, for example to
+  censor a camera or a game. The older `pixelation.effect` stays for pixelating only a part of the source.
 - Windows installer (`setup.exe`) for the OBS 33 plugin layout in `C:\ProgramData\obs-studio\plugins`, with an entry in
   Apps for uninstalling. A `.zip` with `install.bat` is available for portable OBS and manual installs.
 

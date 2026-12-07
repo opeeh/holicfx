@@ -1,0 +1,44 @@
+// HolicFX - square pixelation ("mosaic"): the source is split into a grid of Columns x Rows blocks,
+// and every block shows the color sampled at its center. Useful for censoring a camera or a game.
+
+#define IS_FILTER
+#include "../base.effect"
+
+//------------------------------------------------------------------------------
+// Uniforms
+//------------------------------------------------------------------------------
+uniform float _0_columns<
+	string name = "Columns";
+	string field_type = "slider";
+	float minimum = 2.0;
+	float maximum = 1920.0;
+	float step = 1.0;
+	float scale = 1.0;
+> = 64.0;
+
+uniform float _1_rows<
+	string name = "Rows";
+	string field_type = "slider";
+	float minimum = 2.0;
+	float maximum = 1080.0;
+	float step = 1.0;
+	float scale = 1.0;
+> = 36.0;
+
+//------------------------------------------------------------------------------
+// Technique: Pixelate
+//------------------------------------------------------------------------------
+float4 Pixelate(VertexInformation vtx) : TARGET {
+	float2 blocks = max(float2(_0_columns, _1_rows), float2(2.0, 2.0));
+	float2 center = (floor(vtx.texcoord0.xy * blocks) + 0.5) / blocks;
+	return InputA.Sample(PointClampSampler, center);
+}
+
+technique Pixelate
+{
+	pass
+	{
+		vertex_shader = DefaultVertexShader(vtx);
+		pixel_shader  = Pixelate(vtx);
+	}
+}
