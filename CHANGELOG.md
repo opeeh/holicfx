@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Blur**: Gaussian and Gaussian Linear area blurs switch to the half-size copy from a reach of 12 texels instead of
+  24, which the soft edge of a Gaussian hides (at most 3.6/255 against the full-size result on sharp test edges). The
+  kernel on the smaller copy gives up the blur that shrinking and scaling back add, so the size slider has no jump where
+  the copy takes over. GTX 1080 Ti, 1080p: Gaussian Linear 16 px 0.28 -> 0.09 ms, Gaussian 16 px 0.12 -> 0.07 ms;
+  GTX 1650: Gaussian Linear 12.5-16 px 1.3 -> 0.35 ms (0.9.0: 0.8-1.0 ms).
+
+### Fixed
+- An effect file from another HolicFX version (a plugin update with old files left behind, or the other way round)
+  crashed OBS on the first frame of SDF Effects or Blur. Now the filter logs one line naming what is missing
+  ("... does not match this version of HolicFX ... Reinstall HolicFX") and leaves the source unchanged. A parameter an
+  effect file lacks throws an error the filter catches, instead of reading through a null pointer.
+- Blur: Box Rotational and Box Zoom without a loaded effect showed an empty image instead of the source.
+
+### Tests
+- `test/verify-filters.cpp` (117 checks): runs itself on a copy of the data folder with an SDF technique and a blur
+  parameter removed, and checks that it does not crash, that SDF and Blur leave the source unchanged and that the
+  mismatch is logged; checks that Gaussian blurs grow smoothly where the half-size copy starts.
+- `test/showcase.cpp`: a 200 px glow image (`logo-sdf-wide`) for comparing the distance field between builds.
+
+### Known limitations
+- SDF Effects: a 256 px glow on a full 1080p source still takes about 3.0 ms on a GTX 1650. Four attempts to cut the
+  full-size passes (a lighter or wider refine, fewer steps, cheaper edge tests) were slower or lost accuracy.
+- Box Linear at 12.5-16 px stays a little slower than in 0.9.0 (GTX 1080 Ti 16 px: 0.23 -> 0.28 ms); a box loses
+  visible detail on the half-size copy (up to 9/255), so it keeps the full size up to 24 texels.
+
 ## 0.9.3 (pre-release)
 
 Impulse: stream events (a donation, a raid, a sub) can trigger effects in OBS from outside, for example from a

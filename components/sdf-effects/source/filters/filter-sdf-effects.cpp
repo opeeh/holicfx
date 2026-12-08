@@ -142,6 +142,19 @@ sdf_effects_instance::sdf_effects_instance(obs_data_t* settings, obs_source_t* s
 				throw;
 			}
 		}
+
+		// An effect file from another HolicFX version: report once and leave the source unchanged instead of
+		// failing in every frame (video_render skips the filter while an effect is not loaded).
+		std::string lacks = _sdf_producer_effect.missing({"First", "Step", "Final", "CoarseFirst", "Refine"}, {"_image", "_jfa", "_coarse", "_size", "_fine_size", "_threshold", "_step", "_reach"});
+		if (!lacks.empty()) {
+			D_LOG_ERROR("'effects/sdf/sdf-producer.effect' does not match this version of HolicFX (missing %s); the filter is skipped. Reinstall HolicFX.", lacks.c_str());
+			_sdf_producer_effect.reset();
+		}
+		lacks = _sdf_consumer_effect.missing({"ShadowOuter", "ShadowInner", "GlowOuter", "GlowInner", "Outline"}, {"pSDFTexture", "pSDFThreshold", "pImageTexture"});
+		if (!lacks.empty()) {
+			D_LOG_ERROR("'effects/sdf/sdf-consumer.effect' does not match this version of HolicFX (missing %s); the filter is skipped. Reinstall HolicFX.", lacks.c_str());
+			_sdf_consumer_effect.reset();
+		}
 	}
 
 	update(settings);

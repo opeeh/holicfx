@@ -40,6 +40,10 @@ namespace streamfx::gfx::blur {
 
 	void apply_kernel(streamfx::obs::gs::effect& effect, kernel_shape const& k);
 
+	// Empties `effect` and logs once when the loaded file is not the kernel.effect of this version (an older or
+	// newer install): the blur then leaves the image unchanged instead of failing in every frame.
+	void check_kernel_effect(streamfx::obs::gs::effect& effect, std::string_view file);
+
 	// Separable blur ("Draw" technique of kernel.effect) in one pass (directional) or two (area).
 	// A kernel that reaches further than `limit` texels is computed on a copy of the input shrunk by
 	// a power of two (2..16) and scaled back up with bilinear filtering: a wide blur removes the
@@ -74,5 +78,8 @@ namespace streamfx::gfx::blur {
 
 	// Reach limits for choose_factor(): area blurs read 2 x (limit / 2) samples per pass.
 	static constexpr float area_limit        = 24.f;
+	// Gaussian kernels fade out smoothly, so they lose almost nothing on the half-size copy (at most
+	// 3.6/255 on sharp test edges, vs 5/255 for a box at area_limit) and switch to it earlier.
+	static constexpr float gaussian_area_limit = 12.f;
 	static constexpr float directional_limit = 64.f;
 } // namespace streamfx::gfx::blur

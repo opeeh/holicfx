@@ -24,7 +24,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <sstream>
 #include <mutex>
 #include <thread>
 #include <string>
@@ -33,6 +36,10 @@
 static const int W = 1920, H = 1080;
 static int g_errors = 0, g_fail = 0, g_pass = 0;
 static FILE *g_report = nullptr;
+// Child run of the "mismatch" check (HOLICFX_MISMATCH set): the plugin's error about an effect file
+// of another version is expected there and counted apart from the other log errors.
+static bool g_mismatch_child = false;
+static int g_mismatch_logs = 0;
 
 static void out(const char *fmt, ...)
 {
@@ -53,6 +60,11 @@ static void log_handler(int lvl, const char *fmt, va_list args, void *)
 		return;
 	char buf[4096];
 	vsnprintf(buf, sizeof(buf), fmt, args);
+	if (g_mismatch_child && strstr(buf, "does not match this version of HolicFX")) {
+		g_mismatch_logs++;
+		out("[EXPECTED] %s", buf);
+		return;
+	}
 	if (lvl <= LOG_ERROR)
 		g_errors++;
 	out("[%s] %s", lvl <= LOG_ERROR ? "ERROR" : "WARNING", buf);
@@ -493,6 +505,11 @@ int main(int argc, char **argv)
 		g_sections = e; // e.g. "sdf,blur" (empty = all)
 	if (const char *e = getenv("HOLICFX_FRAMES"))
 		g_target = std::max(60, atoi(e));
+	if (getenv("HOLICFX_MISMATCH")) {
+		g_mismatch_child = true;
+		g_sections = "-"; // no regular section
+		g_target = 120;
+	}
 
 	base_set_log_handler(log_handler, nullptr);
 	if (!obs_startup("en-US", nullptr, nullptr))
@@ -594,6 +611,21 @@ int main(int argc, char **argv)
 			}
 			check("blur", std::string(t) + ": fractional size 12.5 lies between 12 and 13", o[0] >= 0 && o[0] < o[1] && o[1] < o[2],
 			      "alpha past the edge 12:%.0f 12.5:%.0f 13:%.0f", o[0], o[1], o[2]);
+		}
+		// HolicFX 0.9.4: Gaussian blurs switch to the half-size copy from a reach of 12 texels (size 6 for
+		// gaussian, 11 for gaussian_linear). The blur must keep growing smoothly across that point.
+		for (auto [t, sizes] : std::vector<std::pair<const char *, std::vector<const char *>>>{{"gaussian", {"5.8", "5.95", "6.05", "6.2"}},
+											      {"gaussian_linear", {"10.8", "10.95", "11.05", "11.2"}}}) {
+			std::vector<double> o;
+			for (const char *sz : sizes) {
+				std::string js = std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":" + sz + "}";
+				o.push_back(render_with_filter("streamfx-filter-blur", js, f) ? outward_alpha(f) : -1);
+			}
+			// Equal steps in size: the step across the switch (o[2] - o[1]) is no more than twice the others.
+			double before = o[1] - o[0], across = o[2] - o[1], after = o[3] - o[2];
+			bool ok = o[0] >= 0 && before > 0 && across > 0 && after > 0 && across < 2.0 * std::max(before, after);
+			check("blur", std::string(t) + ": no jump where the half-size copy starts", ok, "alpha past the edge %s:%.0f %s:%.0f %s:%.0f %s:%.0f", sizes[0], o[0], sizes[1],
+			      o[1], sizes[2], o[2], sizes[3], o[3]);
 		}
 		for (const char *t : {"box", "gaussian"}) {
 			std::string js = std::string("{\"Filter.Blur.Type\":\"") + t + "\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":0}";
@@ -1632,6 +1664,90 @@ int main(int argc, char **argv)
 		}
 		release_src(mask_in);
 		g_load_after = false;
+	}
+
+	// --- effect files of another version (HolicFX 0.9.4) ---
+	// A plugin update with old effect files left behind (or the other way round) used to crash OBS on the
+	// first frame: a technique or parameter the code asks for was missing. The parent copies the data
+	// folder, removes the SDF technique "CoarseFirst" and the blur parameter "pTapScale" from the copy and
+	// runs this program on it again (a crash there cannot take the other checks down with it).
+	if (g_mismatch_child) {
+		frame_t f;
+		if (render_with_filter("streamfx-filter-sdf-effects",
+				       "{\"Filter.SDFEffects.Glow.Outer\":true,\"Filter.SDFEffects.Glow.Outer.Width\":64,\"Filter.SDFEffects.Glow.Outer.Alpha\":100}", f)) {
+			long over = 0;
+			double md = max_diff(ref, f, &over, 1);
+			check("mismatch", "sdf with an old effect file: source unchanged", md <= 1, "max diff %.0f, bytes over 1: %ld", md, over);
+		} else {
+			check("mismatch", "sdf with an old effect file: source unchanged", false, "no image");
+		}
+		for (const char *js : {"{\"Filter.Blur.Type\":\"box\",\"Filter.Blur.SubType\":\"rotational\",\"Filter.Blur.Size\":16}",
+				       "{\"Filter.Blur.Type\":\"box\",\"Filter.Blur.SubType\":\"zoom\",\"Filter.Blur.Size\":16}",
+				       "{\"Filter.Blur.Type\":\"gaussian\",\"Filter.Blur.SubType\":\"area\",\"Filter.Blur.Size\":16}"}) {
+			if (render_with_filter("streamfx-filter-blur", js, f)) {
+				long over = 0;
+				double md = max_diff(ref, f, &over, 1);
+				check("mismatch", std::string("blur with an old effect file: source unchanged ") + js, md <= 1, "max diff %.0f, bytes over 1: %ld", md, over);
+			} else {
+				check("mismatch", std::string("blur with an old effect file: source unchanged ") + js, false, "no image");
+			}
+		}
+		check("mismatch", "the mismatch is reported in the log", g_mismatch_logs >= 2, "log lines: %d", g_mismatch_logs);
+	} else if (section_enabled("mismatch")) {
+		namespace fs = std::filesystem;
+		char tmp_dir[MAX_PATH] = "";
+		GetTempPathA(MAX_PATH, tmp_dir);
+		fs::path tmp = fs::path(tmp_dir) / ("holicfx-mismatch-" + std::to_string(GetCurrentProcessId()));
+		std::error_code ec;
+		fs::remove_all(tmp, ec);
+		fs::create_directories(tmp, ec);
+		fs::copy(fs::path(argv[2]), tmp / "data", fs::copy_options::recursive, ec);
+		auto replace_in = [](fs::path const &file, std::string const &from, std::string const &to) {
+			std::ifstream in(file, std::ios::binary);
+			std::stringstream ss;
+			ss << in.rdbuf();
+			in.close();
+			std::string text = ss.str();
+			int count = 0;
+			for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+				text.replace(at, from.size(), to);
+				count++;
+			}
+			std::ofstream(file, std::ios::binary) << text;
+			return count;
+		};
+		int r_sdf = replace_in(tmp / "data" / "effects" / "sdf" / "sdf-producer.effect", "technique CoarseFirst", "technique CoarseFirstOld");
+		int r_blur = replace_in(tmp / "data" / "effects" / "blur" / "kernel.effect", "pTapScale", "pTapScaleOld");
+
+		char exe[MAX_PATH] = "";
+		GetModuleFileNameA(nullptr, exe, MAX_PATH);
+		fs::path report = tmp / "report.txt";
+		std::string cmd = std::string("\"") + exe + "\" \"" + argv[1] + "\" \"" + (tmp / "data").string() + "\" \"" + argv[3] + "\" \"" + argv[4] + "\" \"" +
+				  argv[5] + "\" \"" + report.string() + "\"";
+		out("# mismatch: child run on %s (replaced: sdf %d, blur %d)", (tmp / "data").string().c_str(), r_sdf, r_blur);
+		SetEnvironmentVariableA("HOLICFX_MISMATCH", "1");
+		STARTUPINFOA si = {};
+		si.cb = sizeof(si);
+		PROCESS_INFORMATION pi = {};
+		DWORD code = DWORD(-1);
+		if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+			WaitForSingleObject(pi.hProcess, 10 * 60 * 1000);
+			GetExitCodeProcess(pi.hProcess, &code);
+			CloseHandle(pi.hThread);
+			CloseHandle(pi.hProcess);
+		}
+		SetEnvironmentVariableA("HOLICFX_MISMATCH", nullptr);
+		std::ifstream lines(report);
+		for (std::string line; std::getline(lines, line);) {
+			if (line.rfind("PASS", 0) == 0 || line.rfind("FAIL", 0) == 0 || line.rfind("[CRASH]", 0) == 0 || line.rfind("[EXPECTED]", 0) == 0 ||
+			    line.rfind("[ERROR]", 0) == 0 || line.rfind("==", 0) == 0) {
+				out("#   child: %s", line.c_str());
+			}
+		}
+		lines.close();
+		check("mismatch", "effect files of another version: no crash, filters skipped", r_sdf > 0 && r_blur > 0 && code == 0,
+		      "child exit code %ld (0 = its checks PASS, no other log errors; a crash gives 0xC0000005)", long(code));
+		fs::remove_all(tmp, ec);
 	}
 
 	// --- shutdown ---

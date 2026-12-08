@@ -158,6 +158,10 @@ static const demo_case CASES[] = {
 	 R"("Filter.SDFEffects.Outline":true,"Filter.SDFEffects.Outline.Width":8,"Filter.SDFEffects.Outline.Color":4294967295,"Filter.SDFEffects.Outline.Alpha":100,)"
 	 R"("Filter.SDFEffects.Shadow.Outer":true,"Filter.SDFEffects.Shadow.Outer.Range.Maximum":24,"Filter.SDFEffects.Shadow.Outer.Offset.X":14,)"
 	 R"("Filter.SDFEffects.Shadow.Outer.Offset.Y":14,"Filter.SDFEffects.Shadow.Outer.Color":4278190080,"Filter.SDFEffects.Shadow.Outer.Alpha":70})"},
+	// Not in the README: a 200 px glow, to compare the distance field over a wide range between builds.
+	{"logo-sdf-wide", "Logo", "streamfx-filter-sdf-effects",
+	 R"({"Filter.SDFEffects.Glow.Outer":true,"Filter.SDFEffects.Glow.Outer.Width":200,"Filter.SDFEffects.Glow.Outer.Sharpness":0,)"
+	 R"("Filter.SDFEffects.Glow.Outer.Color":4294958592,"Filter.SDFEffects.Glow.Outer.Alpha":100})"},
 	// Example shaders from data/examples/shaders/filter.
 	{"scene-glitch", "Scene", "streamfx-filter-shader", R"({"Shader.Shader.File":"%EX%/glitch.effect","Shader.Shader.Technique":"Draw","_00_Strength":80.0,"_02_Split":1.5})"},
 	{"logo-neon-glow", "Logo", "streamfx-filter-shader", R"({"Shader.Shader.File":"%EX%/neon-glow.effect","Shader.Shader.Technique":"Draw","_03_Flicker":0.0})"},

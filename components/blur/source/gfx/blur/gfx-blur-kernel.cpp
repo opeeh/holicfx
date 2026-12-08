@@ -51,6 +51,14 @@ namespace streamfx::gfx::blur {
 			return k;
 		}
 		float f = float(factor);
+		if (k.sigma > 0.f) {
+			// Shrinking (averages of f x f texels) and scaling back up (bilinear, a tent f texels wide) blur
+			// by themselves, with a variance of about f^2 / 4 - 1/12 texels^2. A Gaussian kernel gives that
+			// part up, so the result does not jump where the smaller copy takes over.
+			float extra = f * f / 4.f - 1.f / 12.f;
+			float var   = std::max(k.sigma * k.sigma - extra, 0.25f * k.sigma * k.sigma);
+			return {std::sqrt(var) / f, (k.radius - 1.f) / f + 1.f};
+		}
 		return {k.sigma / f, (k.radius - 1.f) / f + 1.f};
 	}
 
@@ -58,6 +66,18 @@ namespace streamfx::gfx::blur {
 	{
 		effect.get_parameter("pSigma").set_float(k.sigma);
 		effect.get_parameter("pRadius").set_float(k.radius);
+	}
+
+	void check_kernel_effect(streamfx::obs::gs::effect& effect, std::string_view file)
+	{
+		if (!effect) {
+			return;
+		}
+		std::string lacks = effect.missing({"Draw", "Rotate", "Zoom"}, {"pImage", "pImageTexel", "pStepScale", "pKernel", "pSigma", "pRadius", "pTapScale", "pCells"});
+		if (!lacks.empty()) {
+			DLOG_ERROR("'%.*s' does not match this version of HolicFX (missing %s); blur is off. Reinstall HolicFX.", int(file.size()), file.data(), lacks.c_str());
+			effect.reset();
+		}
 	}
 
 	downscaled_blur::downscaled_blur() : _gfx_util(::streamfx::gfx::util::get())
