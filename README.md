@@ -199,7 +199,7 @@ To read one band: `AudioSpectrum.Sample(point_sampler, float2((band + 0.5) / Aud
 
 ## Install
 
-1. Download `holicfx-0.9.1-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
+1. Download `holicfx-0.9.3-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
 2. Close OBS and run the installer. No administrator rights are needed.
 3. Start OBS, right-click a source, choose **Filters** and add an effect from **Effect Filters**.
 
@@ -212,13 +212,14 @@ Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up yo
 
 ## Status
 
-**0.9.1 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
+**0.9.3 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
 (GeForce GTX 1650 and GTX 1080 Ti;
 performance also measured on an RTX 4070 SUPER).
 
-- Every filter is checked at the pixel level (85 checks), including StreamFX 0.10 / 0.12 settings compatibility.
+- Every filter is checked at the pixel level (114 checks), including StreamFX 0.10 / 0.12 settings compatibility.
 - A 10-minute soak test with all filters, 1500 create/destroy cycles and resizes shows no errors, hangs or memory growth.
 - Blur, SDF Effects, Color Grade and 3D Transform were checked in a real OBS 33.0.3 window.
+- Reaction (triggered through obs-websocket) and Mirror Point were checked in a real OBS 33.0.3 on a GTX 1650 stream PC.
 
 Known limitations:
 

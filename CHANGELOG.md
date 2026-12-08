@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (Version 0.9.3)
+## 0.9.3 (pre-release)
 
 Impulse: stream events (a donation, a raid, a sub) can trigger effects in OBS from outside, for example from a
 Streamer.bot action. No settings migration: existing scenes look the same.
@@ -34,8 +34,10 @@ Streamer.bot action. No settings migration: existing scenes look the same.
   part is transparent.
 - An impulse value is the same for every filter on the channel; there is no queue (a second donation during the first
   restarts the effect).
+- The Reaction flash looks stronger than its percentage on dark sources (40% turns a dark background almost grey).
+  Keep it low, or at 0 for shake and color split only.
 
-## Unreleased (Version 0.9.2)
+## 0.9.2 (not released on its own; included in 0.9.3)
 
 Mirror Point: a copy of the image from any place in the filter chain. No settings migration: existing scenes look the
 same.
