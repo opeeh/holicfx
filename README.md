@@ -15,8 +15,11 @@ Filter IDs (`streamfx-*`) are unchanged, so older scenes can still find them.
   sound input. Ready-made examples are installed with the plugin in `data\examples\shaders`, for example glitch, neon
   glow, picture pulsing to music, pixelate (mosaic), rounded corners, CRT, vignette and swirl.
 - **3D Transform**: rotate and move a source in 3D space.
-- **Source Mirror**: mirrors another source.
+- **Source Mirror**: shows another source again, after all its filters or from a Mirror Point.
+- **Mirror Point** (from 0.9.2): a filter that copies the image from its place in the filter chain, see below.
 - **Dynamic Mask**: masks driven by another source.
+- **Reaction** (from 0.9.3): shakes, color-splits and flashes a source when a stream event (donation, raid, sub) sends
+  an impulse, for example from Streamer.bot. See [Impulse and Reaction](#impulse-and-reaction).
 
 ## Examples
 
@@ -44,7 +47,93 @@ Settings that work well on stream. Add the filter with right-click on the source
 | Soft background | Game or screen capture behind the camera | **Blur**: Gaussian, Area, Size 24. Large sizes cost about the same as small ones. |
 | Neon logo | Image with a transparent background | **Shader**: `neon-glow.effect`, Radius 24, Intensity 180, Flicker 15. |
 | Picture pulsing to music | Camera, logo or overlay | **Shader**: `audio-pulse.effect`, Audio Source: *Desktop Audio*, React to: Bass, Zoom 6%. |
+| Screen shake on a donation | Game capture, camera or the whole scene (add it as a nested scene) | **Reaction**: Channels `donate`, Amplitude 12, Frequency 14, Rotation 1.5, Color split 6, Flash 25%. Trigger it from Streamer.bot, see below. |
 | Glitch on a scene change | Any source (use as a short filter on a hotkey) | **Shader**: `glitch.effect`, Strength 60, Changes per second 12. |
+
+## Mirror Point
+
+*From version 0.9.2.* Mirror Point is a filter that copies the image from its place in the filter chain of a source. It
+does not flip the image: "mirror" means a copy, as in Source Mirror.
+
+Use it when you need one source twice, once with all its effects and once without some of them. For example a camera
+with a removed background and a color grade, and a second copy without the grade for a small window in the corner.
+
+1. Open the filters of the source and add **Mirror Point** where you want to take the image. Filters above it are
+   applied, filters below it are not.
+2. Give the filter a name you will recognize, for example *Camera before grade*.
+3. Add a **Source Mirror** source, pick the source in **Source**, then the point in **Mirror Point**.
+
+Without a point Source Mirror shows the image after all filters, as before, so older scenes need no changes.
+
+- **Delay for mirrors** (0 to 60 frames) makes the copies show the image later; the source itself is not delayed. Each
+  frame of delay keeps one full-size image in video memory (about 8 MB at 1080p).
+- Sound: with **Enable Audio** on, the mirror plays the sound as it is at the point. This works for sources with both
+  picture and sound (media, browser, capture card); OBS adds video filters only to sources that have a picture.
+- The filters above the point run once per frame, however many mirrors show it.
+- Renaming the point is fine, the mirror follows it. A deleted or disabled point leaves the mirror empty; a point added
+  again under the same name is found again.
+- A loop (the point's own mirror used above the point, for example as a Dynamic Mask input) does not hang OBS. That
+  input stays empty instead.
+- A copy of the source (for example from duplicating a scene with copies of its sources) gets its own point.
+
+## Impulse and Reaction
+
+*From version 0.9.3.* Stream events can trigger effects in OBS. An **impulse** is sent on a named **channel** (for
+example `donate`, `raid`, `sub`, `gift`, `follow`) with a strength (0 to 2, default 1) and a duration (100 to 5000 ms,
+default 1000). Everything that listens to that channel reacts at once, in every scene; nothing has to be set up per
+scene. A new impulse on a channel restarts it.
+
+**Reaction filter.** Add **Reaction** to any source (a game capture, the camera, an overlay, or a nested scene to shake
+everything). In **Channels** enter one or more channels separated by commas, or `*` for all. During an impulse it:
+
+- shakes the source: **Amplitude** in px, **Frequency** (how many times a second it changes direction), **Rotation** in
+  degrees;
+- moves the red and blue channels apart by **Color split** px;
+- mixes the source towards the **Flash** color by **Strength**;
+- fades all of this over the impulse with the **Fade** curve: *Smooth* (fast, then softly), *Linear*, or *Hold, then
+  fade* (full strength until the last 15%).
+
+All values are for strength 1; strength 2 doubles them. Without an impulse the filter is skipped and costs nothing, so
+it can stay on many sources. **Test impulse** in the filter settings sends an impulse (strength 1, 1.5 s) on the
+filter's channels, so you can tune it without a real donation.
+
+**From Streamer.bot.** HolicFX registers the obs-websocket vendor `holicfx` with the request `impuls`. In the action
+for the event (for example *Twitch → Cheer* or a tip service), add the sub-action **OBS → Raw** with:
+
+```json
+{
+  "requestType": "CallVendorRequest",
+  "requestData": {
+    "vendorName": "holicfx",
+    "requestType": "impuls",
+    "requestData": { "kanal": "donate", "sila": 1, "czas_ms": 1500 }
+  }
+}
+```
+
+Use one action per event and change `kanal` (`raid`, `sub`, `gift`, `follow`), `sila` and `czas_ms` to taste.
+Streamer.bot variables work inside the JSON, so a bigger donation can shake harder, for example
+`"sila": %impulseStrength%` set by an earlier sub-action. From a C# sub-action the same call is:
+
+```csharp
+CPH.ObsSendRaw("CallVendorRequest",
+    "{\"vendorName\":\"holicfx\",\"requestType\":\"impuls\",\"requestData\":{\"kanal\":\"raid\",\"sila\":2,\"czas_ms\":3000}}");
+```
+
+The response contains `"ok": true` and the values used (after limiting them to their ranges), or `"ok": false` and an
+`error`. obs-websocket must be enabled in OBS (**Tools → WebSocket Server Settings**); HolicFX also loads without it,
+then only the **Test impulse** button and the libobs procedure `holicfx_impuls` (for scripts) can send impulses.
+The OBS log line `obs-websocket vendor 'holicfx' registered` confirms that the vendor is ready.
+
+**In your own shader.** A `float` uniform with a `kanal` annotation gets the channel's impulse every frame:
+
+```hlsl
+uniform float Impulse<string kanal = "donate";>;   // several: "donate, raid"
+```
+
+It is the strength times the part of the impulse that is left: from 1 at the start down to 0 at the end (capped at 1),
+and 0 without an impulse. It does not appear in the settings. `impulse-punch.effect` in `data\examples\shaders\filter`
+zooms in and lights up the edges on `donate`, twice as strong on `raid`.
 
 ## Writing a shader
 
@@ -66,6 +155,7 @@ Provided automatically when the shader declares them:
 | `texture2d PreviousOutput` | The last frame this shader produced (trails, echoes, counters). |
 | `float4 RenderInfo` | x: 1 when the shader renders in 16-bit float, y: SDR white level in nits, z: 1 when OBS works in HDR. |
 | `texture2d AudioSpectrum`, `float4 AudioLevels`, `float4 AudioInfo` | Sound, see below. |
+| `float X<string kanal = "donate";>` | Impulse of that channel, 1 down to 0, see [Impulse and Reaction](#impulse-and-reaction). |
 
 **Several passes.** When a technique has more than one `pass` and the shader declares `texture2d PassInput`, the passes
 run one after another and each pass reads the result of the previous one through `PassInput` (the first pass reads the
@@ -109,7 +199,7 @@ To read one band: `AudioSpectrum.Sample(point_sampler, float2((band + 0.5) / Aud
 
 ## Install
 
-1. Download `holicfx-0.9.1-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
+1. Download `holicfx-0.9.3-windows-x64-obs33-setup.exe` from [Releases](https://github.com/opeeh/holicfx/releases).
 2. Close OBS and run the installer. No administrator rights are needed.
 3. Start OBS, right-click a source, choose **Filters** and add an effect from **Effect Filters**.
 
@@ -122,13 +212,14 @@ Requirements: Windows 10/11 x64 and OBS Studio 33 (tested on 33.0.3). Back up yo
 
 ## Status
 
-**0.9.1 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
+**0.9.3 is a pre-release.** It is Windows x64 only and is built and tested against OBS **33.0.3** with Direct3D 11
 (GeForce GTX 1650 and GTX 1080 Ti;
 performance also measured on an RTX 4070 SUPER).
 
-- Every filter is checked at the pixel level (85 checks), including StreamFX 0.10 / 0.12 settings compatibility.
+- Every filter is checked at the pixel level (114 checks), including StreamFX 0.10 / 0.12 settings compatibility.
 - A 10-minute soak test with all filters, 1500 create/destroy cycles and resizes shows no errors, hangs or memory growth.
 - Blur, SDF Effects, Color Grade and 3D Transform were checked in a real OBS 33.0.3 window.
+- Reaction (triggered through obs-websocket) and Mirror Point were checked in a real OBS 33.0.3 on a GTX 1650 stream PC.
 
 Known limitations:
 
