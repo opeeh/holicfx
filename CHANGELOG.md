@@ -8,6 +8,8 @@
   kernel on the smaller copy gives up the blur that shrinking and scaling back add, so the size slider has no jump where
   the copy takes over. GTX 1080 Ti, 1080p: Gaussian Linear 16 px 0.28 -> 0.09 ms, Gaussian 16 px 0.12 -> 0.07 ms;
   GTX 1650: Gaussian Linear 12.5-16 px 1.3 -> 0.35 ms (0.9.0: 0.8-1.0 ms).
+- **Build**: `holicfx.dll` records only the debug symbol file name (`holicfx.pdb`), not the folder it was built in
+  (0.9.0-0.9.3 carried the full build path).
 
 ### Fixed
 - An effect file from another HolicFX version (a plugin update with old files left behind, or the other way round)

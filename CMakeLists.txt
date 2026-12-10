@@ -74,6 +74,8 @@ target_compile_definitions(holicfx PRIVATE
 	NOMINMAX NOINOUT WIN32_LEAN_AND_MEAN
 )
 target_compile_options(holicfx PRIVATE /utf-8 /MP /W3)
+# Record only the PDB file name in the DLL, not the build machine's folder (debuggers still find it next to the DLL).
+target_link_options(holicfx PRIVATE "/PDBALTPATH:holicfx.pdb")
 
 # --- install layout: dist/obs-plugins/64bit + dist/data/obs-plugins/holicfx ---
 set(HOLICFX_DIST "${PROJECT_BINARY_DIR}/dist")
